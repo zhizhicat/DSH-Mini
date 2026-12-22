@@ -80,25 +80,11 @@ jobs:
           curl -sSL -o /tmp/node.tar.xz https://nodejs.org/dist/v24.24.0/node-v24.24.0.tar.xz
           tar -xJf /tmp/node.tar.xz -C /tmp
 
-      - name: Configure node (cross to android aarch64)
+      - name: Configure node (android official path)
         run: |
           cd /tmp/node-v24.24.0
-          TC="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export CC="$TC/aarch64-linux-android26-clang"
-          export CXX="$TC/aarch64-linux-android26-clang++"
-          export AR="$TC/llvm-ar"
-          export RANLIB="$TC/llvm-ranlib"
-          export STRIP="$TC/llvm-strip"
-          export CC_host="gcc"
-          export CXX_host="g++"
-          ./configure \
-            --cross-compiling \
-            --dest-cpu=arm64 \
-            --dest-os=android \
-            --android-ndk-path="$NDK_DIR" \
-            --prefix=/data/user/0/app.dsh.mini/files/dsh/node \
-            --without-npm \
-            --napi-version=9
+          ./android-configure patch
+          ./android-configure "$NDK_DIR" 26 arm64
 
       - name: Build node
         run: |
