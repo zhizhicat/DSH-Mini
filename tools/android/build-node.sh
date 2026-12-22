@@ -30,7 +30,8 @@ echo "== 3/4 configure (android arm64, small-icu, 带 npm) =="
   --dest-os=android \
   --with-intl=small-icu \
   --without-corepack \
-  --prefix=/data/user/0/app.dsh.mini/files/dsh/node
+  --prefix=/data/user/0/app.dsh.mini/files/dsh/node \
+  -Dandroid_ndk_path="$WORK/ndk"
 
 echo "== 4/4 make（约 30-60 分钟）=="
 make -j"$(nproc)"
