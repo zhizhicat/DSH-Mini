@@ -27,6 +27,8 @@ jobs:
           curl -sSL -o /tmp/bash.tar.gz https://ftp.gnu.org/gnu/bash/bash-5.2.37.tar.gz
           tar -xzf /tmp/bash.tar.gz -C /tmp
           cd /tmp/bash-5.2.37
+          # upstream bug: tparam.c calls write() without unistd.h — fatal on bionic clang
+          sed -i 's|#include "ltcap.h"|#include "ltcap.h"\n#include <unistd.h>|' lib/termcap/tparam.c
           export CC="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           export AR="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
           export RANLIB="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib"
