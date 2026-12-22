@@ -15,7 +15,7 @@ if [ ! -d ndk ]; then
   unzip -q ndk.zip && mv android-ndk-* ndk
 fi
 TOOLCHAIN="$PWD/ndk/toolchains/llvm/prebuilt/linux-x86_64"
-CC="$TOOLCHAIN/bin/aarch64-linux-android24-clang"
+CC="$TOOLCHAIN/bin/aarch64-linux-android30-clang"
 
 echo "== 2/5 编译 libandroid-support 垫片（Termux 方案，Apache-2.0/MIT）=="
 if [ ! -f support/libandroid-support.a ]; then

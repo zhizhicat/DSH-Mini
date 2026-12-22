@@ -14,8 +14,8 @@ if [ ! -d ndk ]; then
   unzip -q ndk.zip && mv android-ndk-* ndk
 fi
 TOOLCHAIN="$PWD/ndk/toolchains/llvm/prebuilt/linux-x86_64"
-export CC="$TOOLCHAIN/bin/aarch64-linux-android24-clang"
-export CXX="$TOOLCHAIN/bin/aarch64-linux-android24-clang++"
+export CC="$TOOLCHAIN/bin/aarch64-linux-android30-clang"
+export CXX="$TOOLCHAIN/bin/aarch64-linux-android30-clang++"
 # 关键：gyp 生成器读 CC_host/CXX_host 决定 host 工具（icupkg 等），
 # 缺省回退到 CC 会把 host 工具交叉编成 ARM 二进制（Exec format error）
 export CC_host=cc
