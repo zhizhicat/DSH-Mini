@@ -131,6 +131,7 @@ export CFLAGS_FOR_BUILD="-std=gnu17"
   bash_cv_dev_fd=whacky \
   bash_cv_getcwd_malloc=yes \
   ac_cv_func_dprintf=yes \
+  ac_cv_func_gettimeofday=yes \
   ac_cv_func_rename=yes \
   ac_cv_func_strtod=yes \
   ac_cv_func_strtol=yes \
