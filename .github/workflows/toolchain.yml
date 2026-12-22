@@ -1,0 +1,121 @@
+name: toolchain
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/toolchain.yml'
+      - 'toolchain/**'
+  workflow_dispatch:
+
+jobs:
+  bash:
+    name: bionic bash 5.2.37 (aarch64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch NDK r28c
+        run: |
+          curl -sSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+          unzip -q /tmp/ndk.zip -d /tmp
+          echo "NDK_DIR=/tmp/android-ndk-r28c" >> $GITHUB_ENV
+
+      - name: Build bash (cross to bionic aarch64)
+        run: |
+          curl -sSL -o /tmp/bash.tar.gz https://ftp.gnu.org/gnu/bash/bash-5.2.37.tar.gz
+          tar -xzf /tmp/bash.tar.gz -C /tmp
+          cd /tmp/bash-5.2.37
+          export CC="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          export AR="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+          export RANLIB="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib"
+          export STRIP="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          ./configure \
+            --host=aarch64-linux-android \
+            --prefix=/data/user/0/app.dsh.mini/files/dsh \
+            --without-bash-malloc \
+            --disable-nls \
+            --disable-rpath \
+            --enable-multibyte \
+            bash_cv_func_sigsetjmp=present \
+            bash_cv_getcwd_malloc=yes \
+            bash_cv_job_control_missing=prerequisite \
+            bash_cv_sys_named_pipes=present \
+            ac_cv_func_setvbuf_reversed=no
+          make -j$(nproc)
+
+      - name: Verify & package
+        run: |
+          cd /tmp/bash-5.2.37
+          file bash | tee /tmp/bash-build-info.txt
+          $NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip bash
+          ls -lh bash
+          tar -czf bash-aarch64.tar.gz bash
+          cp bash-aarch64.tar.gz $GITHUB_WORKSPACE/
+          cp /tmp/bash-build-info.txt $GITHUB_WORKSPACE/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bash-aarch64
+          path: |
+            bash-aarch64.tar.gz
+            bash-build-info.txt
+
+  node:
+    name: bionic node v24.24.0 (aarch64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch NDK r28c
+        run: |
+          curl -sSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+          unzip -q /tmp/ndk.zip -d /tmp
+          echo "NDK_DIR=/tmp/android-ndk-r28c" >> $GITHUB_ENV
+
+      - name: Fetch node v24.24.0 source
+        run: |
+          curl -sSL -o /tmp/node.tar.xz https://nodejs.org/dist/v24.24.0/node-v24.24.0.tar.xz
+          tar -xJf /tmp/node.tar.xz -C /tmp
+
+      - name: Configure node (cross to android aarch64)
+        run: |
+          cd /tmp/node-v24.24.0
+          TC="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC="$TC/aarch64-linux-android26-clang"
+          export CXX="$TC/aarch64-linux-android26-clang++"
+          export AR="$TC/llvm-ar"
+          export RANLIB="$TC/llvm-ranlib"
+          export STRIP="$TC/llvm-strip"
+          export CC_host="gcc"
+          export CXX_host="g++"
+          ./configure \
+            --cross-compiling \
+            --dest-cpu=arm64 \
+            --dest-os=android \
+            --prefix=/data/user/0/app.dsh.mini/files/dsh/node \
+            --without-npm \
+            --napi-version=9
+
+      - name: Build node
+        run: |
+          cd /tmp/node-v24.24.0
+          make -j$(nproc)
+
+      - name: Verify & package
+        run: |
+          cd /tmp/node-v24.24.0
+          file node | tee /tmp/node-build-info.txt
+          ls -lh node
+          tar -czf node-aarch64.tar.gz node
+          cp node-aarch64.tar.gz $GITHUB_WORKSPACE/
+          cp /tmp/node-build-info.txt $GITHUB_WORKSPACE/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: node-aarch64
+          path: |
+            node-aarch64.tar.gz
+            node-build-info.txt
