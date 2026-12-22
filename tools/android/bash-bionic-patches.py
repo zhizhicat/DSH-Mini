@@ -52,4 +52,9 @@ patch("error.c",
       '"/tmp/bash-trace.log"',
       f'"{PREFIX}/tmp/bash-trace.log"')
 
+# 6. bashline.c 4145 上游笔误（rl_point++: 冒号）——#else 分支语法错误，VI_MODE+非多字节组合必炸，无条件修
+patch("bashline.c",
+      "    rl_point++:\n",
+      "    rl_point++;\n")
+
 print("PATCH OK:", len(ok), "项全部命中")
