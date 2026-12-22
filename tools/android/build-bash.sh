@@ -38,6 +38,9 @@ if [ ! -f support/libandroid-support.a ]; then
 int mblen(const char *s, size_t n);
 size_t mbsnrtowcs(wchar_t *dst, const char **src, size_t nms, size_t len, mbstate_t *ps);
 size_t mbsrtowcs(wchar_t *dst, const char **src, size_t len, mbstate_t *ps);
+/* memfd_create: bionic API 30+; declaration injected globally because
+   anonfile.c calls it without including <sys/mman.h>. Signature matches bionic. */
+int memfd_create(const char *name, unsigned int flags);
 /* user/group database stubs: Android has no /etc/passwd or /etc/group.
    NULL return = empty database (bash username/group completion degrades harmlessly). */
 struct passwd;
