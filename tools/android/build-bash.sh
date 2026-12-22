@@ -116,7 +116,7 @@ export CFLAGS_FOR_BUILD="-std=gnu17"
   --build=x86_64-pc-linux-gnu \
   --host=aarch64-linux-android \
   CC="$CC" \
-  CPPFLAGS="-I$SUPPORT/libandroid-support-29/include" \
+  CPPFLAGS="-include $SUPPORT/libandroid-support-29/include/mbcompat.h -I$SUPPORT/libandroid-support-29/include" \
   LIBS="$SUPPORT/libandroid-support.a" \
   --prefix="$PREFIX" \
   --without-bash-malloc \

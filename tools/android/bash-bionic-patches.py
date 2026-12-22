@@ -57,4 +57,9 @@ patch("bashline.c",
       "    rl_point++:\n",
       "    rl_point++;\n")
 
+# 7. printf.def 358 裸赋值（声明在 HANDLE_MULTIBYTE 内、赋值无保护——上游第二处笔误），条件包裹
+patch("builtins/printf.def",
+      "  mb_cur_max = MB_CUR_MAX;\n",
+      "#if defined (HANDLE_MULTIBYTE)\n  mb_cur_max = MB_CUR_MAX;\n#endif\n")
+
 print("PATCH OK:", len(ok), "项全部命中")
