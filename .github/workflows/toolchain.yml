@@ -33,7 +33,7 @@ jobs:
           export STRIP="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
           # host build tools (mkbuiltins/mksyntax): gcc on modern runners defaults to C23,
           # which rejects bash's K&R-style empty-parameter prototypes — pin gnu17
-          export CFLAGS_FOR_BUILD="-g -std=gnu17"
+          export CFLAGS_FOR_BUILD="-g -std=gnu17 -Wno-error=implicit-function-declaration"
           ./configure \
             --host=aarch64-linux-android \
             --build=x86_64-pc-linux-gnu \
