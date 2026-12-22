@@ -34,6 +34,7 @@ if [ ! -f support/libandroid-support.a ]; then
 #ifndef DSH_MINI_MBCOMPAT_H
 #define DSH_MINI_MBCOMPAT_H
 #include <stddef.h>
+#include <wchar.h>
 int mblen(const char *s, size_t n);
 size_t mbsnrtowcs(wchar_t *dst, const char **src, size_t nms, size_t len, mbstate_t *ps);
 size_t mbsrtowcs(wchar_t *dst, const char **src, size_t len, mbstate_t *ps);
