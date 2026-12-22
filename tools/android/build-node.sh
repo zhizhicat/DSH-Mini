@@ -31,6 +31,7 @@ echo "== 3/4 configure (android arm64, small-icu, 带 npm) =="
   --with-intl=small-icu \
   --without-corepack \
   --prefix=/data/user/0/app.dsh.mini/files/dsh/node \
+  --openssl-no-asm \
   -Dandroid_ndk_path="$WORK/ndk"
 
 echo "== 4/4 make（约 30-60 分钟）=="
