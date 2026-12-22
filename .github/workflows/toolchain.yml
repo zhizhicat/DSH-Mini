@@ -33,6 +33,7 @@ jobs:
           export STRIP="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
           ./configure \
             --host=aarch64-linux-android \
+            --build=x86_64-pc-linux-gnu \
             --prefix=/data/user/0/app.dsh.mini/files/dsh \
             --without-bash-malloc \
             --disable-nls \
