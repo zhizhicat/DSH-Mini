@@ -22,8 +22,12 @@ if [ ! -d bash-5.3 ]; then
 fi
 cd bash-5.3
 
-echo "== 3/4 configure (bionic static) =="
+echo "== 3/4 configure (bionic static, 交叉编译判定修复) =="
+# 关键：必须显式 --build，否则 autoconf 视 build=host → cross_compiling=no
+# → host 工具（mkbuiltins 等）误用 NDK clang 编译而失败
+export CC_FOR_BUILD=gcc
 ./configure \
+  --build=x86_64-pc-linux-gnu \
   --host=aarch64-linux-android \
   CC="$CC" \
   --prefix=/data/user/0/app.dsh.mini/files/dsh \
