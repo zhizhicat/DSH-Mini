@@ -130,6 +130,14 @@ export CFLAGS_FOR_BUILD="-std=gnu17"
   ac_cv_func_mbsnrtowcs=yes \
   bash_cv_dev_fd=whacky \
   bash_cv_getcwd_malloc=yes \
+  ac_cv_func_dprintf=yes \
+  ac_cv_func_rename=yes \
+  ac_cv_func_strtod=yes \
+  ac_cv_func_strtol=yes \
+  ac_cv_func_strtoul=yes \
+  ac_cv_func_strtoll=yes \
+  ac_cv_func_strtoull=yes \
+  ac_cv_func_strtoumax=yes \
   LDFLAGS="-static"
 
 echo "== 5/5 make =="
