@@ -1,0 +1,16 @@
+# Android
+*.apk.id
+*.iml
+.gradle/
+local.properties
+.idea/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Node (engine runtime artifacts, never commit)
+node_modules/
+
+# OS
+.DS_Store
