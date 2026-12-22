@@ -62,4 +62,9 @@ patch("builtins/printf.def",
       "  mb_cur_max = MB_CUR_MAX;\n",
       "#if defined (HANDLE_MULTIBYTE)\n  mb_cur_max = MB_CUR_MAX;\n#endif\n")
 
+# 8. smatch.c 非 multibyte 路径缺 locale_utf8locale 声明（shmbutil.h 的声明在 HANDLE_MULTIBYTE 块内）
+patch("lib/glob/smatch.c",
+      '#include "shmbutil.h"',
+      '#include "shmbutil.h"\nextern int locale_utf8locale;')
+
 print("PATCH OK:", len(ok), "项全部命中")
