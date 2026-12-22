@@ -67,4 +67,9 @@ patch("lib/glob/smatch.c",
       '#include "shmbutil.h"',
       '#include "shmbutil.h"\nextern int locale_utf8locale;')
 
+# 9. anonfile.c 调 memfd_create 但不 include <sys/mman.h>（glibc 环境侥幸可见，bionic 不行）
+patch("lib/sh/anonfile.c",
+      "#if defined (HAVE_MEMFD_CREATE) && !defined (MFD_NOEXEC_SEAL)\n#  define MFD_NOEXEC_SEAL 0\n#endif",
+      "#if defined (HAVE_MEMFD_CREATE)\n#  include <sys/mman.h>\n#  if !defined (MFD_NOEXEC_SEAL)\n#    define MFD_NOEXEC_SEAL 0\n#  endif\n#endif")
+
 print("PATCH OK:", len(ok), "项全部命中")
