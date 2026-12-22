@@ -95,6 +95,7 @@ jobs:
             --cross-compiling \
             --dest-cpu=arm64 \
             --dest-os=android \
+            --android-ndk-path="$NDK_DIR" \
             --prefix=/data/user/0/app.dsh.mini/files/dsh/node \
             --without-npm \
             --napi-version=9
