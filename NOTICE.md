@@ -7,8 +7,8 @@
   分发即履行 GPL 义务：源码可于 https://ftp.gnu.org/gnu/bash/ 获取。
 - **Node.js**：在线安装的 bionic node 二进制，版权归 Node.js 贡献者（MIT 为主），
   源码见 https://github.com/nodejs/node 。
-- **DSH 内核**：经 npm 正常安装的 DeepSeek Harness 包（AGPL），壳不链接、
-  不修改其内容，版权归其上游所有。
+- **DSH 内核**：经 npm 正常安装的 DeepSeek Harness 包（**MIT**，据 npm manifest），
+  壳不链接、不修改其内容，版权归其上游所有。
 
 DSH-Mini 是非官方第三方项目，与 DeepSeek 官方无关。
 架构思路致谢：Soodok 项目（MIT）的启发，未使用其任何代码。
