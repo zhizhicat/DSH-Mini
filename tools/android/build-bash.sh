@@ -145,8 +145,10 @@ export CFLAGS_FOR_BUILD="-std=gnu17"
   ac_cv_func_vsnprintf=yes \
   ac_cv_func_snprintf=yes \
   ac_cv_func_strchrnul=yes \
-  bash_cv_func_strchrnul_works=yes \
-  LDFLAGS="-static"
+  bash_cv_func_strchrnul_works=yes
+# 动态链接：静态链接下 AC_REPLACE_FUNCS 误判产物会与 bionic libc.a 重复符号；
+# 动态链接 libc.so 是安卓系统自带（零额外依赖），且对误判免疫，产物更小
+LDFLAGS=""
 
 echo "== 5/5 make =="
 make -j"$(nproc)" bash
