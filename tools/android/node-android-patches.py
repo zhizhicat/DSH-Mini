@@ -1,30 +1,21 @@
 #!/usr/bin/env python3
 """DSH-Mini: patch node 24 source for android cross-compile.
-zlib 的 arm CRC32 检测引用 NDK cpufeatures，上游 gyp 未把实现编入链接。"""
+zlib 的 arm CRC32 检测宏 android 分支改走 linux 路径（getauxval，bionic 原生支持），
+绕开 NDK cpufeatures 链接缺口与 gyp 绝对路径 sources 的 make 拼接 bug。"""
 import sys, pathlib
 
 SRC = pathlib.Path(sys.argv[1])  # node source root
 ok = []
 
-def patch(path, old, new):
+def patch(path, old, new, count=1):
     p = SRC / path
     t = p.read_text()
     n = t.count(old)
-    assert n == 1, f"{path}: 锚点出现 {n} 次(期望 1)"
+    assert n == count, f"{path}: 锚点出现 {n} 次(期望 {count})"
     p.write_text(t.replace(old, new))
     ok.append(path)
 
-# zlib.gyp：OS=="android" 的 arm crc32 target 补编 NDK cpu-features.c
-# 锚含 cflags 行与下一条件行，保证唯一（第二处 ARMV8_OS_ANDROID 在 dependent_settings 里）
-patch("deps/zlib/zlib.gyp",
-      """                ['OS=="android"', {
-                  'defines': [ 'ARMV8_OS_ANDROID' ],
-                }],
-                ['OS=="linux" or OS=="openharmony"', {""",
-      """                ['OS=="android"', {
-                  'defines': [ 'ARMV8_OS_ANDROID' ],
-                  'sources': [ '<(android_ndk_path)/sources/android/cpufeatures/cpu-features.c' ],
-                }],
-                ['OS=="linux" or OS=="openharmony"', {""")
+# zlib.gyp：ARMV8_OS_ANDROID → ARMV8_OS_LINUX（target 条件 + dependent_settings 两处）
+patch("deps/zlib/zlib.gyp", "'ARMV8_OS_ANDROID'", "'ARMV8_OS_LINUX'", count=2)
 
 print("PATCH OK:", len(ok), "项全部命中")

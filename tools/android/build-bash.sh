@@ -30,14 +30,36 @@ if [ ! -f support/libandroid-support.a ]; then
   mkdir -p include objects
   cat > include/mbcompat.h << 'EOF'
 /* DSH-Mini: declarations for functions provided by libandroid-support shim,
-   absent from bionic's stdlib.h (Android 16 sysroot). */
+   absent from bionic's headers (Android 16 sysroot). */
 #ifndef DSH_MINI_MBCOMPAT_H
 #define DSH_MINI_MBCOMPAT_H
 #include <stddef.h>
 int mblen(const char *s, size_t n);
 size_t mbsnrtowcs(wchar_t *dst, const char **src, size_t nms, size_t len, mbstate_t *ps);
 size_t mbsrtowcs(wchar_t *dst, const char **src, size_t len, mbstate_t *ps);
+/* user/group database stubs: Android has no /etc/passwd or /etc/group.
+   NULL return = empty database (bash username/group completion degrades harmlessly). */
+struct passwd;
+struct group;
+struct passwd *getpwent(void);
+void setpwent(void);
+void endpwent(void);
+struct group *getgrent(void);
+void setgrent(void);
+void endgrent(void);
 #endif
+EOF
+  # pwent/grent stub 实现（并入垫片静态库）
+  cat > src/dshmini-pwent-stub.c << 'EOF'
+/* DSH-Mini: Android has no user/group databases. */
+#include <pwd.h>
+#include <grp.h>
+struct passwd *getpwent(void) { return 0; }
+void setpwent(void) {}
+void endpwent(void) {}
+struct group *getgrent(void) { return 0; }
+void setgrent(void) {}
+void endgrent(void) {}
 EOF
   for f in $(find src -type f -iname '*.c'); do
     "$CC" -std=c99 -fPIC -Iinclude -c "$f" -o "objects/$(basename "$f").o"
@@ -99,7 +121,7 @@ export CFLAGS_FOR_BUILD="-std=gnu17"
   --prefix="$PREFIX" \
   --without-bash-malloc \
   --disable-nls \
-  --enable-multibyte \
+  --disable-multibyte \
   bash_cv_job_control_missing=present \
   bash_cv_sys_siglist=yes \
   bash_cv_func_sigsetjmp=present \
