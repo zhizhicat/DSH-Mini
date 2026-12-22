@@ -1,0 +1,37 @@
+name: compile-runtime
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: '编译目标：bash / node / both'
+        required: false
+        default: 'both'
+        type: string
+
+jobs:
+  bash:
+    if: ${{ inputs.target == 'bash' || inputs.target == 'both' || inputs.target == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build static bash (aarch64 bionic)
+        run: bash tools/android/build-bash.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-mini-bash
+          path: artifacts/bash.aarch64
+
+  node:
+    if: ${{ inputs.target == 'node' || inputs.target == 'both' || inputs.target == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cross-compile node 24 LTS (aarch64 bionic)
+        run: bash tools/android/build-node.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-mini-node
+          path: artifacts/node.aarch64/

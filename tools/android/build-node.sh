@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# DSH-Mini P0-2: cross-compile Node.js v24.24.0 (LTS Krypton) for Android aarch64 (bionic)
+# 产物：node 二进制（动态链接系统 libc）+ deps/npm 树（运行时装 dsh 内核用）
+set -euo pipefail
+
+ROOT="$PWD"
+WORK="$ROOT/work-node"
+NODE_VER="v24.24.0"
+mkdir -p "$WORK" && cd "$WORK"
+
+echo "== 1/4 下载 NDK r30 =="
+if [ ! -d ndk ]; then
+  curl -sSLo ndk.zip "https://dl.google.com/android/repository/android-ndk-r30-linux.zip"
+  unzip -q ndk.zip && mv android-ndk-* ndk
+fi
+TOOLCHAIN="$PWD/ndk/toolchains/llvm/prebuilt/linux-x86_64"
+export CC="$TOOLCHAIN/bin/aarch64-linux-android24-clang"
+export CXX="$TOOLCHAIN/bin/aarch64-linux-android24-clang++"
+
+echo "== 2/4 下载 node $NODE_VER 源码 =="
+if [ ! -d "node-$NODE_VER" ]; then
+  curl -sSLo node.tar.xz "https://nodejs.org/dist/$NODE_VER/node-$NODE_VER.tar.xz"
+  tar xf node.tar.xz
+fi
+cd "node-$NODE_VER"
+
+echo "== 3/4 configure (android arm64, small-icu, 带 npm) =="
+./configure \
+  --dest-cpu=arm64 \
+  --dest-os=android \
+  --with-intl=small-icu \
+  --without-corepack \
+  --prefix=/data/user/0/app.dsh.mini/files/dsh/node
+
+echo "== 4/4 make（约 30-60 分钟）=="
+make -j"$(nproc)"
+
+echo "== 产物校验 =="
+file ./node
+"$TOOLCHAIN/bin/llvm-strip" ./node
+ls -lh ./node
+
+mkdir -p "$ROOT/artifacts/node.aarch64"
+cp ./node "$ROOT/artifacts/node.aarch64/node"
+# npm 树随包分发（装 dsh 内核必需）
+cp -r deps/npm "$ROOT/artifacts/node.aarch64/npm"
+cp -r deps/corepack "$ROOT/artifacts/node.aarch64/corepack" 2>/dev/null || true
+cp LICENSE "$ROOT/artifacts/node.aarch64/LICENSE.node"
+du -sh "$ROOT/artifacts/node.aarch64"
+echo "OK: artifacts/node.aarch64/"
