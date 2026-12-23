@@ -258,7 +258,19 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun WebScreen(url: String) {
         var showLog by remember { mutableStateOf(false) }
+        var logText by remember { mutableStateOf("") }
         val consoleErrors = remember { mutableListOf<String>() }
+        var webViewRef by remember { mutableStateOf<WebView?>(null) }
+        fun refreshLog() {
+            val tail = runCatching {
+                File(layout.dshHome, "tmp/engine.err").readText().takeLast(2000)
+            }.getOrDefault("(无 stderr)")
+            val jsPart = if (consoleErrors.isEmpty()) "" else "\n==== web console ====\n" + consoleErrors.takeLast(15).joinToString("\n")
+            logText = (tail + jsPart).ifBlank { "(空)" }
+            webViewRef?.evaluateJavascript("(window.AndroidDiag || '(深度诊断未就绪，等页面加载5秒后再点)')") { v ->
+                logText = logText + "\n==== DIAG ====\n" + v.removeSurrounding("\"")
+            }
+        }
         Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
@@ -273,47 +285,43 @@ class MainActivity : ComponentActivity() {
                     settings.displayZoomControls = false
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView, url: String) {
-                            // 视口注入 + 页面状态读取（诊断黑屏：URL/标题/DOM/root 大小）
+                            // 视口注入 + 延迟深度诊断：UI 文本/结构/可见性/视口
                             view.evaluateJavascript(
                                 """
                                 (function(){
-                                  var out = {};
                                   try {
-                                    out.href = location.href;
-                                    out.title = document.title;
-                                    out.len = document.documentElement.outerHTML.length;
-                                    var root = document.getElementById('root') || document.getElementById('app') || document.body;
-                                    out.rootLen = root ? root.innerHTML.length : -1;
-                                    out.head = document.head ? document.head.children.length : -1;
                                     var m = document.querySelector('meta[name="viewport"]');
                                     if (!m) {
                                       m = document.createElement('meta');
                                       m.name = 'viewport';
                                       m.content = 'width=device-width, initial-scale=1';
                                       (document.head || document.documentElement).appendChild(m);
-                                      out.injected = true;
                                     }
-                                  } catch (e) { out.err = String(e); }
-                                  return JSON.stringify(out);
+                                  } catch (e) {}
+                                  setTimeout(function(){
+                                    var out = {};
+                                    try {
+                                      out.vw = window.innerWidth + 'x' + window.innerHeight;
+                                      out.bodyText = (document.body ? document.body.innerText : '').replace(/\\s+/g,' ').slice(0, 200);
+                                      var root = document.getElementById('root') || document.getElementById('app') || document.body;
+                                      out.rootKids = root ? root.children.length : -1;
+                                      var main = root && root.firstElementChild;
+                                      if (main) {
+                                        var cs = getComputedStyle(main);
+                                        out.main = main.tagName + ' display=' + cs.display + ' vis=' + cs.visibility + ' op=' + cs.opacity + ' h=' + main.offsetHeight;
+                                        out.mainText = (main.innerText || '').replace(/\\s+/g,' ').slice(0, 120);
+                                      }
+                                      out.wv = navigator.userAgent.slice(0, 120);
+                                    } catch (e) { out.err = String(e); }
+                                    window.AndroidDiag = JSON.stringify(out);
+                                  }, 4000);
                                 })();
                                 """.trimIndent(),
-                            ) { v ->
-                                // 页面健康（DOM 足够大且 root 有内容）时静默，异常才弹
-                                val ok = v.contains("\"len\":") && runCatching {
-                                    val len = "\"len\":(\\d+)".toRegex().find(v)?.groupValues?.get(1)?.toInt() ?: 0
-                                    val root = "\"rootLen\":(\\d+)".toRegex().find(v)?.groupValues?.get(1)?.toInt() ?: 0
-                                    len > 10000 && root > 100
-                                }.getOrDefault(false)
-                                if (!ok) {
-                                    android.widget.Toast.makeText(ctx, "page: ${v.take(300)}", android.widget.Toast.LENGTH_LONG).show()
-                                }
-                            }
+                                null,
+                            )
                         }
                         override fun onReceivedError(view: WebView, req: android.webkit.WebResourceRequest, err: android.webkit.WebResourceError) {
                             consoleErrors.add("load: ${err.description} ${req.url}")
-                            android.widget.Toast.makeText(
-                                ctx, "load: ${err.description} ${req.url}", android.widget.Toast.LENGTH_LONG,
-                            ).show()
                         }
                     }
                     // 页面 JS 报错收集 + Toast（诊断用）
@@ -335,6 +343,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     loadUrl(url)
+                    webViewRef = this
                 }
             },
             modifier = Modifier.fillMaxSize(),
@@ -349,7 +358,7 @@ class MainActivity : ComponentActivity() {
         )
         // 引擎日志入口：运行态右上角小按钮
         Button(
-            onClick = { showLog = true },
+            onClick = { refreshLog(); showLog = true },
             modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Color(0x66000000),
@@ -364,12 +373,8 @@ class MainActivity : ComponentActivity() {
                 confirmButton = { TextButton(onClick = { showLog = false }) { Text("关闭") } },
                 title = { Text("引擎日志") },
                 text = {
-                    val tail = runCatching {
-                        File(layout.dshHome, "tmp/engine.err").readText().takeLast(4000)
-                    }.getOrDefault("(无 stderr)")
-                    val jsPart = if (consoleErrors.isEmpty()) "" else "\n==== web console ====\n" + consoleErrors.takeLast(20).joinToString("\n")
                     Text(
-                        (tail + jsPart).ifBlank { "(空)" },
+                        logText,
                         fontSize = 11.sp,
                         modifier = Modifier.verticalScroll(rememberScrollState()).height(420.dp),
                     )
