@@ -393,7 +393,7 @@ class MainActivity : ComponentActivity() {
                             if (w.height > 0) {
                                 // 显式把测得的物理高度钉死到 WebView 的布局参数上，
                                 // 绕开 Compose 测量链对 WebView 的间接影响
-                                (w.layoutParams as? android.view.FrameLayout.LayoutParams)?.let { lp ->
+                                (w.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
                                     if (lp.height != w.height) lp.height = w.height
                                 }
                                 w.requestLayout()
@@ -417,12 +417,14 @@ class MainActivity : ComponentActivity() {
             // dsh 界面重置回 "Loading plugins…" 加载画面（v15 黑屏卡死的根源）
             update = { _ ->
                 // factory 的顶层 View 是 FrameLayout，真正的加载都走 webViewRef
-                val wv = webViewRef ?: return@update
-                val cur = wv.url
-                val notLoaded = cur == null || cur.startsWith("data:") || cur == "about:blank" ||
-                    !cur.startsWith(url.substringBefore("&token="))
-                if (wv.height > 0 && notLoaded) {
-                    wv.loadUrl(url)
+                val wv = webViewRef
+                if (wv != null) {
+                    val cur = wv.url
+                    val notLoaded = cur == null || cur.startsWith("data:") || cur == "about:blank" ||
+                        !cur.startsWith(url.substringBefore("&token="))
+                    if (wv.height > 0 && notLoaded) {
+                        wv.loadUrl(url)
+                    }
                 }
             }
         )
