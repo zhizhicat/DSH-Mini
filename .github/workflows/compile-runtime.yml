@@ -26,7 +26,7 @@ jobs:
   node:
     if: ${{ inputs.target == 'node' || inputs.target == 'both' || inputs.target == '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
       - name: Cross-compile node 24 LTS (aarch64 bionic)
