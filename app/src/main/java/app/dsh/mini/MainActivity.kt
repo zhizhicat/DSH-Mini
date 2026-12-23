@@ -267,6 +267,7 @@ class MainActivity : ComponentActivity() {
             }.getOrDefault("(无 stderr)")
             val jsPart = if (consoleErrors.isEmpty()) "" else "\n==== web console ====\n" + consoleErrors.takeLast(15).joinToString("\n")
             logText = (tail + jsPart).ifBlank { "(空)" }
+            logText = "==== 浏览器对照地址（复制到浏览器打开，和 WebView 对照）====\n" + url + "\n\n" + logText
             // 现场实验：读 dsh 的高度声明 → 注入 100% 链 → 即时回读高度变化
             webViewRef?.evaluateJavascript(
                 """
@@ -301,10 +302,10 @@ class MainActivity : ComponentActivity() {
                 WebView(ctx).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    // dsh web UI 未自带 viewport meta，默认按 980px 桌面宽度渲染；
-                    // 注入 width=device-width 后其响应式 CSS（@media）才命中手机布局
-                    settings.useWideViewPort = true
-                    settings.loadWithOverviewMode = true
+                    // 不开 wide viewport：wide + 无原生 meta 的组合会让 WebView 的
+                    // 初始包含块（ICB）高度计算异常（vh/100% 全解析为 0）
+                    settings.useWideViewPort = false
+                    settings.loadWithOverviewMode = false
                     settings.builtInZoomControls = true
                     settings.displayZoomControls = false
                     webViewClient = object : WebViewClient() {
