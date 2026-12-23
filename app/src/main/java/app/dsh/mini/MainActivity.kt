@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
         lastError = null
         EngineService.start(this)
         lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { RuntimeInstaller.extractNativeBinding(this@MainActivity, layout) }
             val r = EngineManager.start(
                 dshHome = layout.dshHome,
                 nodeBin = layout.nodeBin,

@@ -35,6 +35,20 @@ object RuntimeInstaller {
 
     fun layout(dshHome: File) = Layout(dshHome)
 
+    /**
+     * 从 APK assets 释放原生 require_builtin.node（android-arm64 N-API，NDK r30 交叉编译）。
+     * 与 bundle 解耦：装 App 即得，不依赖 bundle 重新下载。幂等。
+     */
+    fun extractNativeBinding(context: Context, l: Layout) {
+        val dstDir = File(l.dshHome, "native/napi-v9-android-arm64")
+        val dst = File(dstDir, "require_builtin.node")
+        if (dst.isFile) return
+        dstDir.mkdirs()
+        context.assets.open("runtime/require_builtin.node").use { input ->
+            FileOutputStream(dst).use { input.copyTo(it) }
+        }
+    }
+
     fun isInstalled(l: Layout): Boolean =
         l.bashBin.isFile && l.nodeBin.isFile && l.npmCli.isFile && l.kernelBin.isFile
 
