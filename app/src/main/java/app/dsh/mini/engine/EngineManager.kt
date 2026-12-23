@@ -48,7 +48,7 @@ object EngineManager {
 
         val kernelBin = File(dshHome, "dsh/node_modules/@deepseek-ai/dsh/lib/bin.js")
         check(kernelBin.isFile) { "dsh kernel not installed: $kernelBin" }
-        ensureRequireBuiltinStub()
+        ensureRequireBuiltinStub(dshHome)
 
         readyUrl = null
         val pb = ProcessBuilder(
@@ -116,7 +116,7 @@ object EngineManager {
      * requireBuiltin(id) → Node 内置 require、isAllowedInternalId() → true（官方
      * README 确认），JS 实现完全等价，仅失去插件 require 沙箱。幂等：已存在则跳过。
      */
-    private fun ensureRequireBuiltinStub() {
+    private fun ensureRequireBuiltinStub(dshHome: File) {
         val stubFile = File(dshHome, "dsh/node_modules/node-addon-require-builtin/lib/index.js")
         if (stubFile.exists() && stubFile.readText().contains("js-stub")) return
         val stub = """
