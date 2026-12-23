@@ -96,7 +96,17 @@ object RuntimeInstaller {
             npmProc.inputStream.use { it.copyTo(FileOutputStream(File(l.tmpDir, "npm-install.log"))) }
             npmProc.errorStream.use { it.copyTo(FileOutputStream(File(l.tmpDir, "npm-install.err"), true)) }
             val code = npmProc.waitFor()
-            check(code == 0) { "npm install failed (exit $code)" }
+            check(code == 0) {
+                val errTail = runCatching {
+                    File(l.tmpDir, "npm-install.err").readText().trim().takeLast(600)
+                }.getOrDefault("")
+                val outTail = runCatching {
+                    File(l.tmpDir, "npm-install.log").readText().trim().takeLast(400)
+                }.getOrDefault("")
+                "npm install failed (exit $code)" +
+                    (if (errTail.isNotEmpty()) "\n----\n$errTail" else "") +
+                    (if (outTail.isNotEmpty()) "\n----\n$outTail" else "")
+            }
             onProgress(1.0)
 
             writeManifest(l)
