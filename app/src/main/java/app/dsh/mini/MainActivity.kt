@@ -21,6 +21,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +47,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -163,19 +176,52 @@ class MainActivity : ComponentActivity() {
         val sub = if (dark) Color(0xFF8A8A8A) else Color(0xFF6E6E6E)
         val btnBg = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
         val btnFg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
+        var page by remember { mutableIntStateOf(0) }
+        val ctx = LocalContext.current
 
-        if (uiState == UiState.Running && engineUrl != null) {
-            WebScreen(engineUrl!!)
-            return
+        // 引擎启动成功自动进 DSH 页；引擎退出后从 DSH 页回落首页
+        LaunchedEffect(uiState, engineUrl) {
+            if (uiState == UiState.Running && engineUrl != null) {
+                page = 1
+            } else if (page == 1) {
+                page = 0
+            }
         }
 
+        Box(Modifier.fillMaxSize().background(bg)) {
+        when (page) {
+            1 -> if (uiState == UiState.Running && engineUrl != null) {
+                WebScreen(engineUrl!!)
+            }
+            2 -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(20.dp)
+                        .padding(bottom = 96.dp),
+                    verticalArrangement = Arrangement.Top
+                ) {
+                    Text("设置", color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "占位中——未来功能在这里生长：\n\n主题与外观\n引擎行为（自动重启 / 启动直达）\n运行时管理（node / dsh 版本）\n日志与诊断\n关于",
+                        color = sub,
+                        fontSize = 13.sp,
+                        lineHeight = 22.sp
+                    )
+                }
+            }
+            else -> {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(bg)
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(20.dp),
+                .padding(20.dp)
+                .padding(bottom = 96.dp),
             verticalArrangement = Arrangement.Top
         ) {
             Box(
@@ -216,7 +262,7 @@ class MainActivity : ComponentActivity() {
             val primary: Pair<String, () -> Unit>? = when (uiState) {
                 UiState.NotInstalled -> "安装运行时" to { installRuntime() }
                 UiState.IdleReady -> "启动引擎" to { startEngine() }
-                UiState.Running -> "回到主界面" to { uiState = UiState.Running }
+                UiState.Running -> "回到 DSH 界面" to { page = 1 }
                 else -> null
             }
             if (primary != null) {
@@ -250,6 +296,90 @@ class MainActivity : ComponentActivity() {
                 fontSize = 12.sp,
                 lineHeight = 18.sp
             )
+        }
+        }
+        }
+
+        // 底部导航：胶囊容器居中，三按钮等距，左右间隔严格对称
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp)
+                .background(if (dark) Color(0xF217181B) else Color(0xF2F2F2F2), RoundedCornerShape(999.dp))
+                .padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            NavItem(0, "首页", NavIcon.Home, page == 0, dark) { p ->
+                page = p
+            }
+            NavItem(1, "DSH", NavIcon.Term, page == 1, dark) { p ->
+                if (uiState != UiState.Running || engineUrl == null) {
+                    android.widget.Toast.makeText(ctx, "引擎未启动 · 请先在首页启动", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    page = p
+                }
+            }
+            NavItem(2, "设置", NavIcon.Tune, page == 2, dark) { p ->
+                page = p
+            }
+        }
+        }
+    }
+
+    private enum class NavIcon { Home, Term, Tune }
+
+    @Composable
+    private fun NavItem(idx: Int, label: String, icon: NavIcon, selected: Boolean, dark: Boolean, onClick: (Int) -> Unit) {
+        val sub = if (dark) Color(0xFF8A8A8A) else Color(0xFF6E6E6E)
+        val selBg = if (dark) Color.White else Color.Black
+        val selFg = if (dark) Color.Black else Color.White
+        val stroke = if (selected) selFg else sub
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (selected) selBg else Color.Transparent)
+                .clickable { onClick(idx) }
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Canvas(Modifier.size(17.dp)) {
+                val s = size.width / 24f
+                fun pt(x: Float, y: Float) = Offset(x * s, y * s)
+                when (icon) {
+                    NavIcon.Home -> {
+                        // 房子
+                        val path = Path().apply {
+                            moveTo(3f * s, 10.5f * s)
+                            lineTo(12f * s, 3f * s)
+                            lineTo(21f * s, 10.5f * s)
+                            lineTo(21f * s, 21f * s)
+                            lineTo(3f * s, 21f * s)
+                            close()
+                        }
+                        drawPath(path, stroke, style = Stroke(width = 2.dp.toPx()))
+                    }
+                    NavIcon.Term -> {
+                        // 终端
+                        val rRect = RoundRect(rect = Rect(3f * s, 4f * s, 21f * s, 20f * s), cornerRadius = CornerRadius(2f * s, 2f * s))
+                        drawPath(Path().apply { addRoundRect(rRect) }, stroke, style = Stroke(width = 2.dp.toPx()))
+                        drawPath(Path().apply {
+                            moveTo(7f * s, 9f * s); lineTo(11f * s, 12f * s); lineTo(7f * s, 15f * s)
+                        }, stroke, style = Stroke(width = 2.dp.toPx()))
+                        drawLine(stroke, pt(13f, 15f), pt(17f, 15f), strokeWidth = 2.dp.toPx())
+                    }
+                    NavIcon.Tune -> {
+                        // 滑杆
+                        drawLine(stroke, pt(4f, 8f), pt(14f, 8f), strokeWidth = 2.dp.toPx())
+                        drawLine(stroke, pt(18f, 8f), pt(20f, 8f), strokeWidth = 2.dp.toPx())
+                        drawCircle(stroke, radius = 2f * s, center = Offset(16f * s, 8f * s), style = Stroke(width = 2.dp.toPx()))
+                        drawLine(stroke, pt(4f, 16f), pt(6f, 16f), strokeWidth = 2.dp.toPx())
+                        drawLine(stroke, pt(10f, 16f), pt(20f, 16f), strokeWidth = 2.dp.toPx())
+                        drawCircle(stroke, radius = 2f * s, center = Offset(8f * s, 16f * s), style = Stroke(width = 2.dp.toPx()))
+                    }
+                }
+            }
+            Text(label, fontSize = 9.sp, color = if (selected) selFg else sub)
         }
     }
 
@@ -415,7 +545,7 @@ class MainActivity : ComponentActivity() {
                     ))
                 }
             },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().padding(bottom = 68.dp),
             // 只在页面不在目标地址时加载：Compose 重组时反复 loadUrl 会把
             // dsh 界面重置回 "Loading plugins…" 加载画面（v15 黑屏卡死的根源）
             update = { _ ->
