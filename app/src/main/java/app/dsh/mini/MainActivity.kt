@@ -203,15 +203,15 @@ class MainActivity : ComponentActivity() {
 
             Spacer(Modifier.height(16.dp))
 
-            val (label, action) = when (uiState) {
+            val primary: Pair<String, () -> Unit>? = when (uiState) {
                 UiState.NotInstalled -> "安装运行时" to { installRuntime() }
                 UiState.IdleReady -> "启动引擎" to { startEngine() }
                 UiState.Running -> "回到主界面" to { uiState = UiState.Running }
                 else -> null
             }
-            if (label != null) {
+            if (primary != null) {
                 Button(
-                    onClick = { action() },
+                    onClick = { primary.second() },
                     enabled = uiState != UiState.Installing && uiState != UiState.Starting,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = btnBg,
@@ -219,7 +219,7 @@ class MainActivity : ComponentActivity() {
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(label, fontSize = 15.sp)
+                    Text(primary.first, fontSize = 15.sp)
                 }
             }
             if (uiState == UiState.Running) {
