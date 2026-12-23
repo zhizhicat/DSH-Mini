@@ -90,8 +90,11 @@ object RuntimeInstaller {
                 "--registry", NPM_REGISTRY,
                 DSH_KERNEL_VERSION,
                 "--no-audit", "--no-fund", "--loglevel", "error",
+                // Android 无编译器：跳过原生模块安装脚本（如 koffi 需本地编译，无 Android 预编译包）。
+                // 缺失的原生功能到运行时才暴露，不阻塞内核安装
+                "--ignore-scripts",
             ).apply {
-                environment()["PATH"] = "${l.binDir.absolutePath}:/system/bin:/system/xbin"
+                environment()["PATH"] = "${l.nodeBin.parentFile.absolutePath}:${l.binDir.absolutePath}:/system/bin:/system/xbin"
                 environment()["LD_LIBRARY_PATH"] = File(l.dshHome, "node/lib").absolutePath
                 environment()["HOME"] = l.dshHome.absolutePath
                 environment()["TMPDIR"] = l.tmpDir.absolutePath
