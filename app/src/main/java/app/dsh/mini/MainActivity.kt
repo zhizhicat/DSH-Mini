@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -261,6 +262,9 @@ class MainActivity : ComponentActivity() {
         var logText by remember { mutableStateOf("") }
         val consoleErrors = remember { mutableListOf<String>() }
         var webViewRef by remember { mutableStateOf<WebView?>(null) }
+        // 布局坏道自愈：页面加载后 html 高度仍为 0（本机 WebView 初始包含块
+        // 卡死）→ 通知 Kotlin 整个销毁重建 WebView 并重载（Soodok 自愈思路）
+        var recreateKey by remember { mutableStateOf(0) }
         fun refreshLog() {
             val tail = runCatching {
                 File(layout.dshHome, "tmp/engine.err").readText().takeLast(2000)
@@ -272,24 +276,14 @@ class MainActivity : ComponentActivity() {
             webViewRef?.let {
                 logText = "==== View 层 ====\nview.height=${it.height}px view.width=${it.width}px contentHeight=${it.contentHeight}px\n\n" + logText
             }
-            // 现场实验：读 dsh 的高度声明 → 注入 100% 链 → 即时回读高度变化
+            // 只读诊断：不动 CSS、不动 DOM
             webViewRef?.evaluateJavascript(
                 """
                 (function(){
                   var out = {};
                   try {
-                    out.htmlInline = document.documentElement.getAttribute('style') || '(无内联style)';
-                    out.bodyInline = document.body ? (document.body.getAttribute('style') || '(无内联style)') : '(无body)';
-                    out.htmlH = getComputedStyle(document.documentElement).height;
-                    out.bodyH = document.body ? getComputedStyle(document.body).height : '?';
                     var root = document.getElementById('root') || document.getElementById('app');
-                    out.rootH = root ? getComputedStyle(root).height : '(无root)';
-                    var st = document.createElement('style');
-                    st.textContent = 'html,body{height:100%!important;min-height:100%!important}'
-                      + '#root,#app{height:100%!important;min-height:100%!important}'
-                      + 'html{height:100vh!important}';
-                    document.head.appendChild(st);
-                    out.after = 'html:' + document.documentElement.offsetHeight
+                    out.chain = 'html:' + document.documentElement.offsetHeight
                       + ' body:' + (document.body ? document.body.offsetHeight : -1)
                       + ' root:' + (root ? root.offsetHeight : -1);
                     var frame = root && root.querySelector('[class*="frame"]');
@@ -298,82 +292,39 @@ class MainActivity : ComponentActivity() {
                   return JSON.stringify(out);
                 })();
                 """.trimIndent(),
-            ) { v -> logText = logText + "\n==== 注入实验 ====\n" + v }
+            ) { v -> logText = logText + "\n==== 实时高度 ====\n" + v }
         }
         Box(Modifier.fillMaxSize()) {
+        key(recreateKey) {
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    // 不开 wide viewport：wide + 无原生 meta 的组合会让 WebView 的
-                    // 初始包含块（ICB）高度计算异常（vh/100% 全解析为 0）
                     settings.useWideViewPort = false
                     settings.loadWithOverviewMode = false
                     settings.builtInZoomControls = true
                     settings.displayZoomControls = false
+                    addJavascriptInterface(object {
+                        @android.webkit.JavascriptInterface
+                        fun onLayoutBroken() {
+                            // 渲染进程/布局环境坏道：整只销毁重建 WebView（Soodok 自愈思路）
+                            post { recreateKey++ }
+                        }
+                    }, "DshMini")
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView, url: String) {
-                            // 视口注入 + 延迟深度诊断：UI 文本/结构/可见性/视口
+                            if (url == "about:blank") return  // 预热页不算
+                            // 零注入原则：不动 CSS、不动 DOM。仅读取诊断信息 + 布局坏道检测。
                             view.evaluateJavascript(
                                 """
                                 (function(){
-                                  try {
-                                    var m = document.querySelector('meta[name="viewport"]');
-                                    if (!m) {
-                                      m = document.createElement('meta');
-                                      m.name = 'viewport';
-                                      m.content = 'width=device-width, initial-scale=1';
-                                      (document.head || document.documentElement).appendChild(m);
-                                    }
-                                    // 修复高度链兜底（标准 100% 链）
-                                    var st = document.createElement('style');
-                                    st.textContent = 'html,body,#root,#app{height:100%!important;min-height:100%!important}';
-                                    (document.head || document.documentElement).appendChild(st);
-                                    // 核心补丁：本机 WebView 的样式表视口单位求值异常
-                                    // （100vh/100% 解析为 0，v24-v25 实验定案），但内联 px
-                                    // 完全正常（色块实验）。用 JS 直接写内联 px 高度，
-                                    // 顶层有了具体高度后，下方所有 height:100% 链自然恢复。
-                                    window.__dshFixH = function(){
-                                      try {
-                                        var h = window.innerHeight;
-                                        if (!h || h < 100) return;
-                                        var root = document.getElementById('root') || document.getElementById('app');
-                                        if (!root) return;
-                                        document.documentElement.style.setProperty('height', h + 'px', 'important');
-                                        if (document.body) document.body.style.setProperty('height', h + 'px', 'important');
-                                        root.style.setProperty('height', h + 'px', 'important');
-                                        root.style.setProperty('min-height', h + 'px', 'important');
-                                        // 主 frame 兜底：若其 height:100% 仍解析为 0，直接内联 px
-                                        var f = root.querySelector('[class*="frame"]');
-                                        if (f && f.offsetHeight < 10) {
-                                          f.style.setProperty('height', h + 'px', 'important');
-                                        }
-                                      } catch (e) {}
-                                    };
-                                    window.__dshFixH();
-                                    window.addEventListener('resize', function(){ setTimeout(window.__dshFixH, 60); });
-                                    setTimeout(window.__dshFixH, 2000);
-                                    setTimeout(window.__dshFixH, 6000);
-                                    // ICB 卡死保险：页面加载完但 html 高度仍为 0 且物理视口正常
-                                    // → 自动重载一次（localStorage 防循环）
-                                    setTimeout(function(){
-                                      try {
-                                        if (document.documentElement.offsetHeight === 0 && window.innerHeight > 0
-                                            && !window.localStorage.getItem('dshIcbReload')) {
-                                          window.localStorage.setItem('dshIcbReload', '1');
-                                          window.location.reload();
-                                        }
-                                      } catch (e) {}
-                                    }, 1500);
-                                  } catch (e) {}
                                   setTimeout(function(){
                                     var out = {};
                                     try {
                                       out.vw = window.innerWidth + 'x' + window.innerHeight;
                                       var root = document.getElementById('root') || document.getElementById('app') || document.body;
                                       out.rootKids = root ? root.children.length : -1;
-                                      // 主界面可见元素的几何信息（找排版塌陷层）
                                       var vis = [];
                                       var els = root.querySelectorAll('*');
                                       for (var i = 0; i < els.length && vis.length < 14; i++) {
@@ -386,7 +337,6 @@ class MainActivity : ComponentActivity() {
                                           + ' ' + cs.position + ' fz=' + cs.fontSize);
                                       }
                                       out.vis = vis.length ? vis.join(' | ') : '(无可见元素)';
-                                      // html/body/#root 高度链
                                       out.chain = ['html:' + document.documentElement.offsetHeight,
                                         'body:' + (document.body ? document.body.offsetHeight : -1),
                                         'root:' + (root ? root.offsetHeight : -1)].join(' ');
@@ -395,9 +345,14 @@ class MainActivity : ComponentActivity() {
                                         var cs = getComputedStyle(main);
                                         out.main = main.tagName + ' display=' + cs.display + ' h=' + main.offsetHeight;
                                       }
+                                      // 布局坏道：物理视口正常但 html 高 0 → 通知原生重建 WebView
+                                      if (document.documentElement.offsetHeight === 0
+                                          && window.innerHeight > 0 && window.DshMini) {
+                                        window.DshMini.onLayoutBroken();
+                                      }
                                     } catch (e) { out.err = String(e); }
                                     window.AndroidDiag = JSON.stringify(out);
-                                  }, 4000);
+                                  }, 2500);
                                 })();
                                 """.trimIndent(),
                                 null,
@@ -425,9 +380,10 @@ class MainActivity : ComponentActivity() {
                             return true
                         }
                     }
-                    // 关键修复：等 View 有尺寸后再首次加载。WebView 在 0 高时加载页面
-                    // 会把内部视口（ICB）高度卡死在 0，之后即使 View 撑起来也不刷新，
-                    // 导致 html 的 height:100% 一路解析为 0（v24 实验定案）。
+                    // Soodok 式两段加载：创建即加载预热页热身渲染管线与布局环境
+                    //（避免真页面在布局坏道状态下首载），等 View 有尺寸且预热完成
+                    // 后再加载真正的 WebUI。
+                    loadUrl("about:blank")
                     fun loadWhenSized(w: WebView, target: String, tries: Int) {
                         if (w.height > 0) { w.loadUrl(target); return }
                         if (tries <= 0) { w.loadUrl(target); return }
@@ -448,6 +404,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         )
+        }
         // 引擎日志入口：运行态右上角小按钮
         Button(
             onClick = { refreshLog(); showLog = true },
