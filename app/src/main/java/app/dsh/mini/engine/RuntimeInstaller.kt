@@ -89,6 +89,7 @@ object RuntimeInstaller {
                 "--no-audit", "--no-fund", "--loglevel", "error",
             ).apply {
                 environment()["PATH"] = "${l.binDir.absolutePath}:/system/bin:/system/xbin"
+                environment()["LD_LIBRARY_PATH"] = File(l.dshHome, "node/lib").absolutePath
                 environment()["HOME"] = l.dshHome.absolutePath
                 environment()["TMPDIR"] = l.tmpDir.absolutePath
             }

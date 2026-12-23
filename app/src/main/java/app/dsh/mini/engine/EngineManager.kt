@@ -58,6 +58,8 @@ object EngineManager {
         ).apply {
             environment()["DSH_HOME"] = dshHome.absolutePath
             environment()["PATH"] = "${bashBin.parentFile.absolutePath}:/system/bin:/system/xbin"
+            // node 动态链接 NDK 的 libc++_shared.so，随 bundle 分发在 node/lib/
+            environment()["LD_LIBRARY_PATH"] = File(dshHome, "node/lib").absolutePath
             environment()["HOME"] = dshHome.absolutePath
             environment()["TMPDIR"] = File(dshHome, "tmp").absolutePath
         }

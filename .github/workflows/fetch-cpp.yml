@@ -1,0 +1,22 @@
+name: fetch-cpp-runtime
+
+on:
+  workflow_dispatch:
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Extract libc++_shared.so from NDK
+        run: |
+          curl -sSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+          unzip -q /tmp/ndk.zip -d /tmp
+          SO=/tmp/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so
+          ls -lh $SO
+          mkdir -p out
+          cp $SO out/libc++_shared.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libcpp-shared
+          path: out/libc++_shared.so
