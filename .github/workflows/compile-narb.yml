@@ -39,6 +39,7 @@ jobs:
             $SRC/runtime_probe/win32_arm64.cc $SRC/runtime_probe/win32_x64.cc $SRC/runtime_probe/win32_ia32.cc \
             $SRC/require_builtin_probe.cc $SRC/runtime_compat_napi.cc"
           set -e
+          mkdir -p out
           $CXX --target=aarch64-linux-android26 -shared -fPIC -std=c++17 \
             -fno-exceptions -fvisibility=hidden -fvisibility-inlines-hidden \
             -DNAPI_VERSION=9 -DNODE_ADDON_API_DISABLE_CPP_EXCEPTIONS \
