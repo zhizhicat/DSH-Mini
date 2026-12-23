@@ -48,8 +48,16 @@ object RuntimeInstaller {
             download(BUNDLE_URL, bundleTar) { frac -> onProgress(0.05 + frac * 0.40) }
 
             onStage("解压运行时")
-            extractTarGz(bundleTar, l.dshHome)
+            extractTarGz(bundleTar, l.dshHome) { count ->
+                onStage("解压运行时（$count 个文件）")
+            }
             bundleTar.delete()
+            // 可执行权限只补真正需要的二进制，避免逐文件 fork
+            for (bin in listOf(l.nodeBin, File(l.dshHome, "node/bin/corepack"))) {
+                if (bin.isFile) {
+                    ProcessBuilder("chmod", "0755", bin.absolutePath).start().waitFor()
+                }
+            }
             onProgress(0.55)
 
             onStage("安装 DSH 内核")
@@ -98,9 +106,10 @@ object RuntimeInstaller {
         conn.disconnect()
     }
 
-    private fun extractTarGz(tarGz: File, dest: File) {
-        GZIPInputStream(BufferedInputStream(tarGz.inputStream())).use { gzip ->
+    private fun extractTarGz(tarGz: File, dest: File, onCount: (Int) -> Unit = {}) {
+        GZIPInputStream(BufferedInputStream(tarGz.inputStream(), 131072), 131072).use { gzip ->
             TarArchiveInputStream(gzip).use { tar ->
+                var count = 0
                 while (true) {
                     val entry = tar.nextTarEntry ?: break
                     val outFile = File(dest, entry.name)
@@ -110,10 +119,10 @@ object RuntimeInstaller {
                     }
                     outFile.parentFile?.mkdirs()
                     FileOutputStream(outFile).use { tar.copyTo(it) }
-                    if (entry.mode and 0x111 != 0) {
-                        ProcessBuilder("chmod", Integer.toOctalString(entry.mode), outFile.absolutePath).start().waitFor()
-                    }
+                    count++
+                    if (count % 100 == 0) onCount(count)
                 }
+                onCount(count)
             }
         }
     }
