@@ -330,6 +330,31 @@ class MainActivity : ComponentActivity() {
                                     var st = document.createElement('style');
                                     st.textContent = 'html,body,#root,#app{height:100%!important;min-height:100%!important}';
                                     (document.head || document.documentElement).appendChild(st);
+                                    // 核心补丁：本机 WebView 的样式表视口单位求值异常
+                                    // （100vh/100% 解析为 0，v24-v25 实验定案），但内联 px
+                                    // 完全正常（色块实验）。用 JS 直接写内联 px 高度，
+                                    // 顶层有了具体高度后，下方所有 height:100% 链自然恢复。
+                                    window.__dshFixH = function(){
+                                      try {
+                                        var h = window.innerHeight;
+                                        if (!h || h < 100) return;
+                                        var root = document.getElementById('root') || document.getElementById('app');
+                                        if (!root) return;
+                                        document.documentElement.style.setProperty('height', h + 'px', 'important');
+                                        if (document.body) document.body.style.setProperty('height', h + 'px', 'important');
+                                        root.style.setProperty('height', h + 'px', 'important');
+                                        root.style.setProperty('min-height', h + 'px', 'important');
+                                        // 主 frame 兜底：若其 height:100% 仍解析为 0，直接内联 px
+                                        var f = root.querySelector('[class*="frame"]');
+                                        if (f && f.offsetHeight < 10) {
+                                          f.style.setProperty('height', h + 'px', 'important');
+                                        }
+                                      } catch (e) {}
+                                    };
+                                    window.__dshFixH();
+                                    window.addEventListener('resize', function(){ setTimeout(window.__dshFixH, 60); });
+                                    setTimeout(window.__dshFixH, 2000);
+                                    setTimeout(window.__dshFixH, 6000);
                                     // ICB 卡死保险：页面加载完但 html 高度仍为 0 且物理视口正常
                                     // → 自动重载一次（localStorage 防循环）
                                     setTimeout(function(){
