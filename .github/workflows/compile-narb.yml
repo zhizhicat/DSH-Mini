@@ -1,0 +1,54 @@
+name: compile-narb
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Install NDK r30 + headers + deps
+        run: |
+          curl -sSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r30-linux.zip
+          unzip -q /tmp/ndk.zip -d /tmp
+          echo "NDK=/tmp/android-ndk-r30" >> $GITHUB_ENV
+          curl -sSL -o /tmp/headers.tgz https://nodejs.org/dist/v24.24.0/node-v24.24.0-headers.tar.gz
+          mkdir -p /tmp/nh && tar xzf /tmp/headers.tgz -C /tmp/nh
+          echo "NH=/tmp/nh/package/include/node" >> $GITHUB_ENV
+          cd /tmp && curl -sSL https://registry.npmmirror.com/node-addon-api/-/node-addon-api-8.5.0.tgz -o naa.tgz
+          mkdir -p /tmp/naa && tar xzf naa.tgz -C /tmp/naa
+          echo "NAA=/tmp/naa/package" >> $GITHUB_ENV
+      - name: Checkout narb source
+        run: |
+          git clone --depth 1 https://github.com/deepseek-ai/dsh-node-addon-require-builtin.git /tmp/narb
+      - name: Cross-compile require_builtin.node (android-arm64, napi backend)
+        run: |
+          CXX=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++
+          SRC=/tmp/narb/packages/native/src
+          FILES="$SRC/node_api_addon.cc $SRC/debug_trace.cc $SRC/native_types.cc $SRC/runtime_symbol.cc \
+            $SRC/runtime_context/helper.cc $SRC/runtime_context/platform.cc $SRC/runtime_context/embedder_data.cc \
+            $SRC/runtime_context/runtime_profile.cc $SRC/runtime_context/runtime_profile_napi.cc \
+            $SRC/runtime_context/darwin_arm64.cc $SRC/runtime_context/darwin_x64.cc \
+            $SRC/runtime_context/linux_arm64.cc $SRC/runtime_context/linux_x64.cc \
+            $SRC/runtime_context/win32_arm64.cc $SRC/runtime_context/win32_x64.cc $SRC/runtime_context/win32_ia32.cc \
+            $SRC/runtime_probe/helper.cc $SRC/runtime_probe/platform.cc $SRC/runtime_probe/getter_decoder.cc \
+            $SRC/runtime_probe/posix.cc $SRC/runtime_probe/win32_common.cc \
+            $SRC/runtime_probe/darwin_arm64.cc $SRC/runtime_probe/darwin_x64.cc \
+            $SRC/runtime_probe/linux_arm64.cc $SRC/runtime_probe/linux_x64.cc \
+            $SRC/runtime_probe/win32_arm64.cc $SRC/runtime_probe/win32_x64.cc $SRC/runtime_probe/win32_ia32.cc \
+            $SRC/require_builtin_probe.cc $SRC/runtime_compat_napi.cc"
+          mkdir -p out
+          $CXX --target=aarch64-linux-android26 -shared -fPIC -std=c++17 \
+            -fno-exceptions -fvisibility=hidden -fvisibility-inlines-hidden \
+            -DNAPI_VERSION=9 -DNODE_ADDON_API_DISABLE_CPP_EXCEPTIONS \
+            -DNARB_BACKEND=1 -DNARB_PRODUCT=1 \
+            -I $NAA -I $NH \
+            $FILES \
+            -static-libstdc++ -llog -o out/require_builtin.node 2>&1 | tail -30
+          ls -lh out/
+          file out/require_builtin.node
+      - uses: actions/upload-artifact@v4
+        with:
+          name: narb-android-arm64
+          path: out/require_builtin.node
