@@ -20,14 +20,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -252,6 +257,9 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun WebScreen(url: String) {
+        var showLog by remember { mutableStateOf(false) }
+        val consoleErrors = remember { mutableListOf<String>() }
+        Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {
@@ -302,22 +310,26 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         override fun onReceivedError(view: WebView, req: android.webkit.WebResourceRequest, err: android.webkit.WebResourceError) {
+                            consoleErrors.add("load: ${err.description} ${req.url}")
                             android.widget.Toast.makeText(
                                 ctx, "load: ${err.description} ${req.url}", android.widget.Toast.LENGTH_LONG,
                             ).show()
                         }
                     }
-                    // 页面 JS 报错直接 Toast 亮相（诊断用：黑屏时看得到原因）
+                    // 页面 JS 报错收集 + Toast（诊断用）
                     var toastCount = 0
                     webChromeClient = object : WebChromeClient() {
                         override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                            if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR && toastCount < 3) {
-                                toastCount++
-                                android.widget.Toast.makeText(
-                                    ctx,
-                                    "web: ${message.message().take(180)}",
-                                    android.widget.Toast.LENGTH_LONG,
-                                ).show()
+                            if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                consoleErrors.add("js: ${message.message().take(300)}")
+                                if (toastCount < 3) {
+                                    toastCount++
+                                    android.widget.Toast.makeText(
+                                        ctx,
+                                        "web: ${message.message().take(180)}",
+                                        android.widget.Toast.LENGTH_LONG,
+                                    ).show()
+                                }
                             }
                             return true
                         }
@@ -335,5 +347,34 @@ class MainActivity : ComponentActivity() {
                 }
             }
         )
+        // 引擎日志入口：运行态右上角小按钮
+        Button(
+            onClick = { showLog = true },
+            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0x66000000),
+                contentColor = Color(0xFFFFFFFF),
+            ),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        ) { Text("LOG", fontSize = 12.sp) }
+        }
+        if (showLog) {
+            AlertDialog(
+                onDismissRequest = { showLog = false },
+                confirmButton = { TextButton(onClick = { showLog = false }) { Text("关闭") } },
+                title = { Text("引擎日志") },
+                text = {
+                    val tail = runCatching {
+                        File(layout.dshHome, "tmp/engine.err").readText().takeLast(4000)
+                    }.getOrDefault("(无 stderr)")
+                    val jsPart = if (consoleErrors.isEmpty()) "" else "\n==== web console ====\n" + consoleErrors.takeLast(20).joinToString("\n")
+                    Text(
+                        (tail + jsPart).ifBlank { "(空)" },
+                        fontSize = 11.sp,
+                        modifier = Modifier.verticalScroll(rememberScrollState()).height(420.dp),
+                    )
+                },
+            )
+        }
     }
 }
