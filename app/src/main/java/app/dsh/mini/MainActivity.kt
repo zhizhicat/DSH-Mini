@@ -265,18 +265,38 @@ class MainActivity : ComponentActivity() {
                     settings.displayZoomControls = false
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView, url: String) {
+                            // 视口注入 + 页面状态读取（诊断黑屏：URL/标题/DOM/root 大小）
                             view.evaluateJavascript(
                                 """
                                 (function(){
-                                  if (document.querySelector('meta[name="viewport"]')) return;
-                                  var m = document.createElement('meta');
-                                  m.name = 'viewport';
-                                  m.content = 'width=device-width, initial-scale=1';
-                                  document.head.appendChild(m);
+                                  var out = {};
+                                  try {
+                                    out.href = location.href;
+                                    out.title = document.title;
+                                    out.len = document.documentElement.outerHTML.length;
+                                    var root = document.getElementById('root') || document.getElementById('app') || document.body;
+                                    out.rootLen = root ? root.innerHTML.length : -1;
+                                    out.head = document.head ? document.head.children.length : -1;
+                                    var m = document.querySelector('meta[name="viewport"]');
+                                    if (!m) {
+                                      m = document.createElement('meta');
+                                      m.name = 'viewport';
+                                      m.content = 'width=device-width, initial-scale=1';
+                                      (document.head || document.documentElement).appendChild(m);
+                                      out.injected = true;
+                                    }
+                                  } catch (e) { out.err = String(e); }
+                                  return JSON.stringify(out);
                                 })();
                                 """.trimIndent(),
-                                null,
-                            )
+                            ) { v ->
+                                android.widget.Toast.makeText(ctx, "page: ${v.take(300)}", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                        override fun onReceivedError(view: WebView, req: android.webkit.WebResourceRequest, err: android.webkit.WebResourceError) {
+                            android.widget.Toast.makeText(
+                                ctx, "load: ${err.description} ${req.url}", android.widget.Toast.LENGTH_LONG,
+                            ).show()
                         }
                     }
                     // 页面 JS 报错直接 Toast 亮相（诊断用：黑屏时看得到原因）
