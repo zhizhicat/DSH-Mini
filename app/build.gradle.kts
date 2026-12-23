@@ -17,7 +17,7 @@ android {
     }
 
     signingConfigs {
-        create("debug") {
+        getByName("debug") {
             storeFile = rootProject.file("signing/debug.keystore")
             storePassword = "dshmini123"
             keyAlias = "dsh"
