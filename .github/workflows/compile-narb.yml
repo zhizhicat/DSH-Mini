@@ -38,14 +38,15 @@ jobs:
             $SRC/runtime_probe/linux_arm64.cc $SRC/runtime_probe/linux_x64.cc \
             $SRC/runtime_probe/win32_arm64.cc $SRC/runtime_probe/win32_x64.cc $SRC/runtime_probe/win32_ia32.cc \
             $SRC/require_builtin_probe.cc $SRC/runtime_compat_napi.cc"
-          mkdir -p out
+          set -e
           $CXX --target=aarch64-linux-android26 -shared -fPIC -std=c++17 \
             -fno-exceptions -fvisibility=hidden -fvisibility-inlines-hidden \
             -DNAPI_VERSION=9 -DNODE_ADDON_API_DISABLE_CPP_EXCEPTIONS \
             -DNARB_BACKEND=1 -DNARB_PRODUCT=1 \
             -I $NAA -I $NH \
             $FILES \
-            -static-libstdc++ -llog -o out/require_builtin.node 2>&1 | tail -30
+            -static-libstdc++ -llog -o out/require_builtin.node
+          test -s out/require_builtin.node
           ls -lh out/
           file out/require_builtin.node
       - uses: actions/upload-artifact@v4
