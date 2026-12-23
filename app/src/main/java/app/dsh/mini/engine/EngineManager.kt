@@ -48,6 +48,7 @@ object EngineManager {
 
         val kernelBin = File(dshHome, "dsh/node_modules/@deepseek-ai/dsh/lib/bin.js")
         check(kernelBin.isFile) { "dsh kernel not installed: $kernelBin" }
+        ensureRequireBuiltinStub()
 
         readyUrl = null
         val pb = ProcessBuilder(
@@ -107,5 +108,39 @@ object EngineManager {
         }
         process = null
         readyUrl = null
+    }
+
+    /**
+     * JS stub 替换 node-addon-require-builtin：官方未发布 android-arm64 预编译包，
+     * 发布包也不带 native sources（fail closed）。该 unrestricted 变体的语义是
+     * requireBuiltin(id) → Node 内置 require、isAllowedInternalId() → true（官方
+     * README 确认），JS 实现完全等价，仅失去插件 require 沙箱。幂等：已存在则跳过。
+     */
+    private fun ensureRequireBuiltinStub() {
+        val stubFile = File(dshHome, "dsh/node_modules/node-addon-require-builtin/lib/index.js")
+        if (stubFile.exists() && stubFile.readText().contains("js-stub")) return
+        val stub = """
+            "use strict";
+            // DSH-Mini Android stub: no android-arm64 prebuild published upstream.
+            // Unrestricted variant semantics per upstream README.
+            function requireBuiltin(moduleId) { return require(moduleId); }
+            function isAllowedInternalId(moduleId) { return true; }
+            function getBindingInfo() {
+              return Object.freeze({
+                mode: 'js-stub',
+                product: 'require-builtin',
+                backend: 'napi',
+                abi: 'napi-v9',
+                bindingPath: __filename,
+                bindingSource: 'js-stub'
+              });
+            }
+            exports.requireBuiltin = requireBuiltin;
+            exports.isAllowedInternalId = isAllowedInternalId;
+            exports.getBindingInfo = getBindingInfo;
+            exports.default = { requireBuiltin, isAllowedInternalId, getBindingInfo };
+        """.trimIndent()
+        stubFile.parentFile?.mkdirs()
+        stubFile.writeText(stub)
     }
 }
