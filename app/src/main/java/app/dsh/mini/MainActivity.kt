@@ -292,8 +292,8 @@ class MainActivity : ComponentActivity() {
                             ) { v ->
                                 // 页面健康（DOM 足够大且 root 有内容）时静默，异常才弹
                                 val ok = v.contains("\"len\":") && runCatching {
-                                    val len = "\"len\":(\\d+)".toRegex().find(v)?.groupValues?.1?.toInt() ?: 0
-                                    val root = "\"rootLen\":(\\d+)".toRegex().find(v)?.groupValues?.1?.toInt() ?: 0
+                                    val len = "\"len\":(\\d+)".toRegex().find(v)?.groupValues?.get(1)?.toInt() ?: 0
+                                    val root = "\"rootLen\":(\\d+)".toRegex().find(v)?.groupValues?.get(1)?.toInt() ?: 0
                                     len > 10000 && root > 100
                                 }.getOrDefault(false)
                                 if (!ok) {
