@@ -37,6 +37,7 @@ echo "== 3/4 configure (android arm64, small-icu, 带 npm) =="
   --without-corepack \
   --prefix=/data/user/0/app.dsh.mini/files/dsh/node \
   --openssl-no-asm \
+  --without-node-snapshot \
   -Dandroid_ndk_path="$WORK/ndk" \
   -Dhost_os=linux
 
