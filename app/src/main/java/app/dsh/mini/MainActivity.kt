@@ -298,109 +298,131 @@ class MainActivity : ComponentActivity() {
         key(recreateKey) {
         AndroidView(
             factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.useWideViewPort = false
-                    settings.loadWithOverviewMode = false
-                    settings.builtInZoomControls = true
-                    settings.displayZoomControls = false
-                    addJavascriptInterface(object {
-                        @android.webkit.JavascriptInterface
-                        fun onLayoutBroken() {
-                            // 渲染进程/布局环境坏道：整只销毁重建 WebView（Soodok 自愈思路）
-                            post { recreateKey++ }
-                        }
-                    }, "DshMini")
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView, url: String) {
-                            if (url == "about:blank") return  // 预热页不算
-                            // 零注入原则：不动 CSS、不动 DOM。仅读取诊断信息 + 布局坏道检测。
-                            view.evaluateJavascript(
-                                """
-                                (function(){
-                                  setTimeout(function(){
-                                    var out = {};
-                                    try {
-                                      out.vw = window.innerWidth + 'x' + window.innerHeight;
-                                      var root = document.getElementById('root') || document.getElementById('app') || document.body;
-                                      out.rootKids = root ? root.children.length : -1;
-                                      var vis = [];
-                                      var els = root.querySelectorAll('*');
-                                      for (var i = 0; i < els.length && vis.length < 14; i++) {
-                                        var el = els[i];
-                                        var r = el.getBoundingClientRect();
-                                        if (r.width < 2 && r.height < 2) continue;
-                                        var cs = getComputedStyle(el);
-                                        vis.push(el.tagName + '.' + String(el.className || '').split(' ')[0].slice(0, 24)
-                                          + ' [' + Math.round(r.x) + ',' + Math.round(r.y) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ']'
-                                          + ' ' + cs.position + ' fz=' + cs.fontSize);
-                                      }
-                                      out.vis = vis.length ? vis.join(' | ') : '(无可见元素)';
-                                      out.chain = ['html:' + document.documentElement.offsetHeight,
-                                        'body:' + (document.body ? document.body.offsetHeight : -1),
-                                        'root:' + (root ? root.offsetHeight : -1)].join(' ');
-                                      var main = root && root.firstElementChild;
-                                      if (main) {
-                                        var cs = getComputedStyle(main);
-                                        out.main = main.tagName + ' display=' + cs.display + ' h=' + main.offsetHeight;
-                                      }
-                                      // 布局坏道：物理视口正常但 html 高 0 → 通知原生重建 WebView
-                                      if (document.documentElement.offsetHeight === 0
-                                          && window.innerHeight > 0 && window.DshMini) {
-                                        window.DshMini.onLayoutBroken();
-                                      }
-                                    } catch (e) { out.err = String(e); }
-                                    window.AndroidDiag = JSON.stringify(out);
-                                  }, 2500);
-                                })();
-                                """.trimIndent(),
-                                null,
-                            )
-                        }
-                        override fun onReceivedError(view: WebView, req: android.webkit.WebResourceRequest, err: android.webkit.WebResourceError) {
-                            consoleErrors.add("load: ${err.description} ${req.url}")
-                        }
-                    }
-                    // 页面 JS 报错收集 + Toast（诊断用）
-                    var toastCount = 0
-                    webChromeClient = object : WebChromeClient() {
-                        override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                            if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                                consoleErrors.add("js: ${message.message().take(300)}")
-                                if (toastCount < 3) {
-                                    toastCount++
-                                    android.widget.Toast.makeText(
-                                        ctx,
-                                        "web: ${message.message().take(180)}",
-                                        android.widget.Toast.LENGTH_LONG,
-                                    ).show()
-                                }
+                // 原生 FrameLayout 包裹：不让 WebView 直接暴露在 Compose 测量下。
+                // 已知问题类别：WebView 测量高度链路异常时，Android 给页面的
+                // 布局视口高度为 0（CSS 100%/vh 全解析为 0，JS innerHeight 正常），
+                // 与 Soodok（纯原生 View 层级）的差异点即在此。
+                android.widget.FrameLayout(ctx).apply {
+                    layoutParams = android.view.ViewGroup.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    val wv = WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.useWideViewPort = false
+                        settings.loadWithOverviewMode = false
+                        settings.builtInZoomControls = true
+                        settings.displayZoomControls = false
+                        addJavascriptInterface(object {
+                            @android.webkit.JavascriptInterface
+                            fun onLayoutBroken() {
+                                // 上限 2 次重建，防无限循环
+                                post { if (recreateKey < 2) recreateKey++ }
                             }
-                            return true
+                        }, "DshMini")
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView, url: String) {
+                                if (url.startsWith("data:")) return  // 预热页不算
+                                // 零注入原则：不动 CSS、不动 DOM。仅读取诊断 + 坏道检测。
+                                view.evaluateJavascript(
+                                    """
+                                    (function(){
+                                      setTimeout(function(){
+                                        var out = {};
+                                        try {
+                                          out.vw = window.innerWidth + 'x' + window.innerHeight;
+                                          var root = document.getElementById('root') || document.getElementById('app') || document.body;
+                                          out.rootKids = root ? root.children.length : -1;
+                                          var vis = [];
+                                          var els = root.querySelectorAll('*');
+                                          for (var i = 0; i < els.length && vis.length < 14; i++) {
+                                            var el = els[i];
+                                            var r = el.getBoundingClientRect();
+                                            if (r.width < 2 && r.height < 2) continue;
+                                            var cs = getComputedStyle(el);
+                                            vis.push(el.tagName + '.' + String(el.className || '').split(' ')[0].slice(0, 24)
+                                              + ' [' + Math.round(r.x) + ',' + Math.round(r.y) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ']'
+                                              + ' ' + cs.position + ' fz=' + cs.fontSize);
+                                          }
+                                          out.vis = vis.length ? vis.join(' | ') : '(无可见元素)';
+                                          out.chain = ['html:' + document.documentElement.offsetHeight,
+                                            'body:' + (document.body ? document.body.offsetHeight : -1),
+                                            'root:' + (root ? root.offsetHeight : -1)].join(' ');
+                                          if (document.documentElement.offsetHeight === 0
+                                              && window.innerHeight > 0 && window.DshMini) {
+                                            window.DshMini.onLayoutBroken();
+                                          }
+                                        } catch (e) { out.err = String(e); }
+                                        window.AndroidDiag = JSON.stringify(out);
+                                      }, 2500);
+                                    })();
+                                    """.trimIndent(),
+                                    null,
+                                )
+                            }
+                            override fun onReceivedError(view: WebView, req: android.webkit.WebResourceRequest, err: android.webkit.WebResourceError) {
+                                consoleErrors.add("load: ${err.description} ${req.url}")
+                            }
                         }
+                        var toastCount = 0
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                    consoleErrors.add("js: ${message.message().take(300)}")
+                                    if (toastCount < 3) {
+                                        toastCount++
+                                        android.widget.Toast.makeText(
+                                            ctx,
+                                            "web: ${message.message().take(180)}",
+                                            android.widget.Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                }
+                                return true
+                            }
+                        }
+                        // Soodok 式预热：用真实尺寸的占位页（about:blank 不走正常
+                        // 视口初始化），让 Blink 在正确尺寸下完成 ICB 初始化
+                        loadData(
+                            "<!DOCTYPE html><html><body style='height:100vh;margin:0'>warmup</body></html>",
+                            "text/html", "utf-8",
+                        )
+                        // 等 View 有尺寸且预热完成后加载真正的 WebUI
+                        fun loadWhenSized(w: WebView, target: String, tries: Int) {
+                            if (w.height > 0) {
+                                // 显式把测得的物理高度钉死到 WebView 的布局参数上，
+                                // 绕开 Compose 测量链对 WebView 的间接影响
+                                (w.layoutParams as? android.view.FrameLayout.LayoutParams)?.let { lp ->
+                                    if (lp.height != w.height) lp.height = w.height
+                                }
+                                w.requestLayout()
+                                w.postDelayed({ w.loadUrl(target) }, 120)
+                                return
+                            }
+                            if (tries <= 0) { w.loadUrl(target); return }
+                            w.postDelayed({ loadWhenSized(w, target, tries - 1) }, 60)
+                        }
+                        post { loadWhenSized(this, url, 50) }
+                        webViewRef = this
                     }
-                    // Soodok 式两段加载：创建即加载预热页热身渲染管线与布局环境
-                    //（避免真页面在布局坏道状态下首载），等 View 有尺寸且预热完成
-                    // 后再加载真正的 WebUI。
-                    loadUrl("about:blank")
-                    fun loadWhenSized(w: WebView, target: String, tries: Int) {
-                        if (w.height > 0) { w.loadUrl(target); return }
-                        if (tries <= 0) { w.loadUrl(target); return }
-                        w.postDelayed({ loadWhenSized(w, target, tries - 1) }, 60)
-                    }
-                    post { loadWhenSized(this, url, 50) }
-                    webViewRef = this
+                    addView(wv, android.widget.FrameLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    ))
                 }
             },
             modifier = Modifier.fillMaxSize(),
             // 只在页面不在目标地址时加载：Compose 重组时反复 loadUrl 会把
             // dsh 界面重置回 "Loading plugins…" 加载画面（v15 黑屏卡死的根源）
-            update = { w ->
-                val cur = w.url
-                val notLoaded = cur == null || cur == "about:blank" || !cur.startsWith(url.substringBefore("&token="))
-                if (w.height > 0 && notLoaded) {
-                    w.loadUrl(url)
+            update = { _ ->
+                // factory 的顶层 View 是 FrameLayout，真正的加载都走 webViewRef
+                val wv = webViewRef ?: return@update
+                val cur = wv.url
+                val notLoaded = cur == null || cur.startsWith("data:") || cur == "about:blank" ||
+                    !cur.startsWith(url.substringBefore("&token="))
+                if (wv.height > 0 && notLoaded) {
+                    wv.loadUrl(url)
                 }
             }
         )
