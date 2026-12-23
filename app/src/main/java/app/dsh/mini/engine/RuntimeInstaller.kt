@@ -81,6 +81,9 @@ object RuntimeInstaller {
             onProgress(0.55)
 
             onStage("安装 DSH 内核")
+            // 清空上次安装的日志，避免 append 模式累积旧错误混淆诊断
+            File(l.tmpDir, "npm-install.log").delete()
+            File(l.tmpDir, "npm-install.err").delete()
             val npm = ProcessBuilder(
                 l.nodeBin.absolutePath, l.npmCli.absolutePath,
                 "install", "--prefix", File(l.dshHome, "dsh").absolutePath,
