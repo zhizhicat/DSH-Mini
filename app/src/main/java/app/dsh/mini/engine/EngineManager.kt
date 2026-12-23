@@ -48,7 +48,7 @@ object EngineManager {
 
         val kernelBin = File(dshHome, "dsh/node_modules/@deepseek-ai/dsh/lib/bin.js")
         check(kernelBin.isFile) { "dsh kernel not installed: $kernelBin" }
-        ensureRequireBuiltinStub(dshHome)
+        ensureRequireBuiltinBinding(dshHome)
 
         readyUrl = null
         val pb = ProcessBuilder(
@@ -111,13 +111,33 @@ object EngineManager {
     }
 
     /**
-     * JS stub 替换 node-addon-require-builtin：官方未发布 android-arm64 预编译包，
-     * 发布包也不带 native sources（fail closed）。该 unrestricted 变体的语义是
-     * requireBuiltin(id) → Node 内置 require、isAllowedInternalId() → true（官方
-     * README 确认），JS 实现完全等价，仅失去插件 require 沙箱。幂等：已存在则跳过。
+     * node-addon-require-builtin 的 Android 适配（幂等，启动引擎前调用）。
+     * 官方未发布 android-arm64 预编译包且发布包不含 native sources，故自行从
+     * 官方源码（deepseek-ai/dsh-node-addon-require-builtin）交叉编译：
+     * bundle 内 native/napi-v9-android-arm64/require_builtin.node（NDK r30，静态 libc++），
+     * 启动前放置到 npm 包约定的本地 build 路径。缺失时退回 JS stub（语义等价的
+     * 无限制变体：requireBuiltin(id) → Node 内置 require，isAllowedInternalId() → true）。
      */
-    private fun ensureRequireBuiltinStub(dshHome: File) {
-        val stubFile = File(dshHome, "dsh/node_modules/node-addon-require-builtin/lib/index.js")
+    private fun ensureRequireBuiltinBinding(dshHome: File) {
+        val pkgDir = File(dshHome, "dsh/node_modules/node-addon-require-builtin")
+        if (!pkgDir.isDirectory) return
+        val buildDir = File(pkgDir, "build/napi/napi-v9-android-arm64")
+        val nativeSrc = File(dshHome, "native/napi-v9-android-arm64/require_builtin.node")
+        val nativeDst = File(buildDir, "require_builtin.node")
+        if (nativeSrc.isFile && !nativeDst.isFile) {
+            buildDir.mkdirs()
+            nativeSrc.copyTo(nativeDst, overwrite = true)
+        }
+        if (nativeDst.isFile) {
+            // native binding 就位：若 lib/index.js 曾被 stub 覆盖则恢复原版入口
+            val indexJs = File(pkgDir, "lib/index.js")
+            if (indexJs.exists() && indexJs.readText().contains("js-stub")) {
+                indexJs.writeText(NARB_ORIGINAL_INDEX)
+            }
+            return
+        }
+
+        val stubFile = File(pkgDir, "lib/index.js")
         if (stubFile.exists() && stubFile.readText().contains("js-stub")) return
         val stub = """
             "use strict";
@@ -143,4 +163,33 @@ object EngineManager {
         stubFile.parentFile?.mkdirs()
         stubFile.writeText(stub)
     }
+
+    /** node-addon-require-builtin 0.1.10 原版 lib/index.js（stub 覆盖后恢复用） */
+    private val NARB_ORIGINAL_INDEX = """
+        "use strict";
+        var __importDefault = (this && this.__importDefault) || function (mod) {
+            return (mod && mod.__esModule) ? mod : { "default": mod };
+        };
+        Object.defineProperty(exports, "__esModule", { value: true });
+        exports.requireBuiltin = requireBuiltin;
+        exports.isAllowedInternalId = isAllowedInternalId;
+        exports.getBindingInfo = getBindingInfo;
+        const node_path_1 = __importDefault(require("node:path"));
+        const { createEntryApi } = require('node-addon-native-custom-loader');
+        const api = createEntryApi(node_path_1.default.resolve(__dirname, '..'));
+        function requireBuiltin(moduleId) {
+            return api.requireBuiltin(moduleId);
+        }
+        function isAllowedInternalId(moduleId) {
+            return api.isAllowedInternalId(moduleId);
+        }
+        function getBindingInfo() {
+            return api.getBindingInfo();
+        }
+        exports.default = {
+            requireBuiltin,
+            isAllowedInternalId,
+            getBindingInfo,
+        };
+    """.trimIndent()
 }
