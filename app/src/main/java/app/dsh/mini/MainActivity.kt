@@ -297,6 +297,12 @@ class MainActivity : ComponentActivity() {
                                       m.content = 'width=device-width, initial-scale=1';
                                       (document.head || document.documentElement).appendChild(m);
                                     }
+                                    // 修复 dsh UI 高度链塌陷：其高度声明使用的新视口单位
+                                    // （100dvh 类）在部分 Android WebView 上解析失败 → html 高 0
+                                    // → 全链 0 高不可见。注入标准 100% 高度链兜底。
+                                    var st = document.createElement('style');
+                                    st.textContent = 'html,body,#root,#app{height:100%!important;min-height:100%!important}';
+                                    (document.head || document.documentElement).appendChild(st);
                                   } catch (e) {}
                                   setTimeout(function(){
                                     var out = {};
