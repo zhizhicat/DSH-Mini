@@ -7,6 +7,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.GZIPInputStream
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 
 object RuntimeInstaller {
 
@@ -39,7 +40,6 @@ object RuntimeInstaller {
             context.assets.open("runtime/bash.aarch64").use { input ->
                 FileOutputStream(l.bashBin).use { input.copyTo(it) }
             }
-t
             ProcessBuilder("chmod", "0700", l.bashBin.absolutePath).start().waitFor()
             onProgress(0.05)
 
@@ -100,7 +100,7 @@ t
 
     private fun extractTarGz(tarGz: File, dest: File) {
         GZIPInputStream(BufferedInputStream(tarGz.inputStream())).use { gzip ->
-            java.util.tar.TarArchiveInputStream(gzip).use { tar ->
+            TarArchiveInputStream(gzip).use { tar ->
                 while (true) {
                     val entry = tar.nextTarEntry ?: break
                     val outFile = File(dest, entry.name)

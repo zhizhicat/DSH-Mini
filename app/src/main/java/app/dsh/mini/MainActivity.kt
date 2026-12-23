@@ -1,8 +1,13 @@
 package app.dsh.mini
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -14,68 +19,243 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.lifecycleScope
+import app.dsh.mini.engine.EngineManager
+import app.dsh.mini.engine.EngineService
+import app.dsh.mini.engine.RuntimeInstaller
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * DSH-Mini 主页（方案 B 状态卡 · 极简黑白 · 跟随系统）
- * 0.0.1 骨架占位：P2 引擎底座接入后换成三态按钮。
+ * DSH-Mini 主页（方案 B 状态卡 · 极简黑白 · 跟随系统）。
+ * 三态流转：未安装 → 安装中 → 就绪 → 运行中（WebView）。
  */
 class MainActivity : ComponentActivity() {
+
+    private enum class UiState {
+        NotInstalled, Installing, IdleReady, Starting, Running
+    }
+
+    private var uiState by mutableStateOf(UiState.NotInstalled)
+    private var progress by mutableStateOf(0f)
+    private var stage by mutableStateOf("")
+    private var engineUrl by mutableStateOf<String?>(null)
+    private var lastError by mutableStateOf<String?>(null)
+
+    private val layout by lazy {
+        RuntimeInstaller.layout(File(filesDir, "dsh"))
+    }
+
+    private val notifPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            val dark = isSystemInDarkTheme()
-            val bg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
-            val fg = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
-            val card = if (dark) Color(0xFF141414) else Color(0xFFF5F5F5)
-            val sub = if (dark) Color(0xFF8A8A8A) else Color(0xFF6E6E6E)
+        if (Build.VERSION.SDK_INT >= 33) {
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        uiState = if (RuntimeInstaller.isInstalled(layout)) UiState.IdleReady else UiState.NotInstalled
+        setContent { Home() }
+    }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(bg)
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.Top
-            ) {
-                Text(
-                    text = "DSH-Mini",
-                    color = fg,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 24.dp)
-                )
-                Spacer(Modifier.height(24.dp))
-
-                // 引擎状态卡
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(card, RoundedCornerShape(16.dp))
-                        .padding(20.dp)
-                ) {
-                    Column {
-                        Text("引擎状态", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                        Spacer(Modifier.height(6.dp))
-                        Text("未安装 · 等待 P2 引擎底座接入", color = sub, fontSize = 13.sp)
-                    }
+    private fun installRuntime() {
+        uiState = UiState.Installing
+        progress = 0f
+        stage = "准备中"
+        lastError = null
+        lifecycleScope.launch(Dispatchers.IO) {
+            val r = RuntimeInstaller.install(
+                this@MainActivity, layout,
+                { p -> progress = p.toFloat() },
+                { s -> stage = s },
+            )
+            withContext(Dispatchers.Main) {
+                if (r.isSuccess) {
+                    uiState = UiState.IdleReady
+                } else {
+                    uiState = UiState.NotInstalled
+                    lastError = r.exceptionOrNull()?.message ?: "安装失败"
                 }
-
-                Spacer(Modifier.height(16.dp))
-
-                Text(
-                    "免 root · 零容器 · 版本自由\n非官方第三方壳 · MIT",
-                    color = sub,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp
-                )
             }
         }
+    }
+
+    private fun startEngine() {
+        uiState = UiState.Starting
+        lastError = null
+        EngineService.start(this)
+        lifecycleScope.launch(Dispatchers.IO) {
+            val r = EngineManager.start(
+                dshHome = layout.dshHome,
+                nodeBin = layout.nodeBin,
+                bashBin = layout.bashBin,
+                onReady = { url ->
+                    runOnUiThread {
+                        engineUrl = url
+                        uiState = UiState.Running
+                    }
+                },
+                onExit = { code ->
+                    runOnUiThread {
+                        if (uiState == UiState.Running || uiState == UiState.Starting) {
+                            uiState = UiState.IdleReady
+                            lastError = "引擎已退出（code $code）"
+                        }
+                    }
+                },
+            )
+            if (r.isFailure) {
+                withContext(Dispatchers.Main) {
+                    uiState = UiState.IdleReady
+                    lastError = r.exceptionOrNull()?.message ?: "启动失败"
+                }
+            }
+        }
+    }
+
+    private fun stopEngine() {
+        EngineManager.stop()
+        EngineService.stop(this)
+        engineUrl = null
+        uiState = UiState.IdleReady
+    }
+
+    @Composable
+    private fun Home() {
+        val dark = isSystemInDarkTheme()
+        val bg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
+        val fg = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
+        val card = if (dark) Color(0xFF141414) else Color(0xFFF5F5F5)
+        val sub = if (dark) Color(0xFF8A8A8A) else Color(0xFF6E6E6E)
+        val btnBg = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
+        val btnFg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
+
+        if (uiState == UiState.Running && engineUrl != null) {
+            WebScreen(engineUrl!!)
+            return
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(bg)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.Top
+        ) {
+            Text(
+                text = "DSH-Mini",
+                color = fg,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 24.dp)
+            )
+            Spacer(Modifier.height(24.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(card, RoundedCornerShape(16.dp))
+                    .padding(20.dp)
+            ) {
+                Column {
+                    Text("引擎状态", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(6.dp))
+                    val line = when (uiState) {
+                        UiState.NotInstalled -> "未安装 · 首次使用需下载运行时"
+                        UiState.Installing -> "安装中 · $stage（${(progress * 100).toInt()}%）"
+                        UiState.IdleReady -> "就绪 · 点击启动"
+                        UiState.Starting -> "启动中…"
+                        UiState.Running -> "运行中"
+                    }
+                    Text(line, color = sub, fontSize = 13.sp)
+                    if (uiState == UiState.Installing) {
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = fg,
+                            trackColor = card,
+                        )
+                    }
+                    if (lastError != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(lastError!!, color = sub, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            val (label, action) = when (uiState) {
+                UiState.NotInstalled -> "安装运行时" to { installRuntime() }
+                UiState.IdleReady -> "启动引擎" to { startEngine() }
+                UiState.Running -> "回到主界面" to { uiState = UiState.Running }
+                else -> null
+            }
+            if (label != null) {
+                Button(
+                    onClick = { action() },
+                    enabled = uiState != UiState.Installing && uiState != UiState.Starting,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = btnBg,
+                        contentColor = btnFg,
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(label, fontSize = 15.sp)
+                }
+            }
+            if (uiState == UiState.Running) {
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { stopEngine() },
+                    colors = ButtonDefaults.buttonColors(containerColor = card, contentColor = sub),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("停止引擎", fontSize = 15.sp)
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "免 root · 零容器 · 版本自由\n非官方第三方壳 · MIT",
+                color = sub,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+    }
+
+    @Composable
+    private fun WebScreen(url: String) {
+        AndroidView(
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    webViewClient = WebViewClient()
+                    loadUrl(url)
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            update = { it.loadUrl(url) }
+        )
     }
 }
