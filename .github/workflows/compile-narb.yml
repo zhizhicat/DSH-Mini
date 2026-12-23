@@ -15,7 +15,7 @@ jobs:
           echo "NDK=/tmp/android-ndk-r30" >> $GITHUB_ENV
           curl -sSL -o /tmp/headers.tgz https://nodejs.org/dist/v24.24.0/node-v24.24.0-headers.tar.gz
           mkdir -p /tmp/nh && tar xzf /tmp/headers.tgz -C /tmp/nh
-          echo "NH=/tmp/nh/package/include/node" >> $GITHUB_ENV
+          echo "NH=/tmp/nh/node-v24.24.0/include/node" >> $GITHUB_ENV
           cd /tmp && curl -sSL https://registry.npmmirror.com/node-addon-api/-/node-addon-api-8.5.0.tgz -o naa.tgz
           mkdir -p /tmp/naa && tar xzf naa.tgz -C /tmp/naa
           echo "NAA=/tmp/naa/package" >> $GITHUB_ENV
