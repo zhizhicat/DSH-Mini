@@ -172,15 +172,6 @@ class MainActivity : ComponentActivity() {
                 .padding(20.dp),
             verticalArrangement = Arrangement.Top
         ) {
-            Text(
-                text = "DSH-Mini",
-                color = fg,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 24.dp)
-            )
-            Spacer(Modifier.height(24.dp))
-
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
