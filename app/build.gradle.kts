@@ -16,9 +16,22 @@ android {
         versionName = "0.0.1"
     }
 
+    signingConfigs {
+        create("debug") {
+            storeFile = rootProject.file("signing/debug.keystore")
+            storePassword = "dshmini123"
+            keyAlias = "dsh"
+            keyPassword = "dshmini123"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {
