@@ -294,16 +294,6 @@ class MainActivity : ComponentActivity() {
                       + ' root:' + (root ? root.offsetHeight : -1);
                     var frame = root && root.querySelector('[class*="frame"]');
                     if (frame) { var r = frame.getBoundingClientRect(); out.frame = Math.round(r.width) + 'x' + Math.round(r.height); }
-                    // 视觉实验：注入两个 px 高度色块，看 WebView 渲染管线是否正常
-                    var red = document.createElement('div');
-                    red.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:120px;background:red;color:#fff;font-size:24px;z-index:99999;text-align:center;line-height:120px;';
-                    red.textContent = 'FIXED-RED';
-                    var green = document.createElement('div');
-                    green.style.cssText = 'position:absolute;top:140px;left:0;width:100%;height:120px;background:green;color:#fff;font-size:24px;z-index:99999;text-align:center;line-height:120px;';
-                    green.textContent = 'ABS-GREEN';
-                    (document.body || document.documentElement).appendChild(red);
-                    (document.body || document.documentElement).appendChild(green);
-                    out.blocks = 'red+green injected';
                   } catch (e) { out.err = String(e); }
                   return JSON.stringify(out);
                 })();
@@ -336,12 +326,21 @@ class MainActivity : ComponentActivity() {
                                       m.content = 'width=device-width, initial-scale=1';
                                       (document.head || document.documentElement).appendChild(m);
                                     }
-                                    // 修复 dsh UI 高度链塌陷：其高度声明使用的新视口单位
-                                    // （100dvh 类）在部分 Android WebView 上解析失败 → html 高 0
-                                    // → 全链 0 高不可见。注入标准 100% 高度链兜底。
+                                    // 修复高度链兜底（标准 100% 链）
                                     var st = document.createElement('style');
                                     st.textContent = 'html,body,#root,#app{height:100%!important;min-height:100%!important}';
                                     (document.head || document.documentElement).appendChild(st);
+                                    // ICB 卡死保险：页面加载完但 html 高度仍为 0 且物理视口正常
+                                    // → 自动重载一次（localStorage 防循环）
+                                    setTimeout(function(){
+                                      try {
+                                        if (document.documentElement.offsetHeight === 0 && window.innerHeight > 0
+                                            && !window.localStorage.getItem('dshIcbReload')) {
+                                          window.localStorage.setItem('dshIcbReload', '1');
+                                          window.location.reload();
+                                        }
+                                      } catch (e) {}
+                                    }, 1500);
                                   } catch (e) {}
                                   setTimeout(function(){
                                     var out = {};
@@ -401,7 +400,15 @@ class MainActivity : ComponentActivity() {
                             return true
                         }
                     }
-                    loadUrl(url)
+                    // 关键修复：等 View 有尺寸后再首次加载。WebView 在 0 高时加载页面
+                    // 会把内部视口（ICB）高度卡死在 0，之后即使 View 撑起来也不刷新，
+                    // 导致 html 的 height:100% 一路解析为 0（v24 实验定案）。
+                    fun loadWhenSized(w: WebView, target: String, tries: Int) {
+                        if (w.height > 0) { w.loadUrl(target); return }
+                        if (tries <= 0) { w.loadUrl(target); return }
+                        w.postDelayed({ loadWhenSized(w, target, tries - 1) }, 60)
+                    }
+                    post { loadWhenSized(this, url, 50) }
                     webViewRef = this
                 }
             },
@@ -410,7 +417,8 @@ class MainActivity : ComponentActivity() {
             // dsh 界面重置回 "Loading plugins…" 加载画面（v15 黑屏卡死的根源）
             update = { w ->
                 val cur = w.url
-                if (cur == null || cur == "about:blank" || !cur.startsWith(url.substringBefore("&token="))) {
+                val notLoaded = cur == null || cur == "about:blank" || !cur.startsWith(url.substringBefore("&token="))
+                if (w.height > 0 && notLoaded) {
                     w.loadUrl(url)
                 }
             }
