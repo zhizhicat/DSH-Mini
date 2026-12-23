@@ -255,7 +255,28 @@ class MainActivity : ComponentActivity() {
                 WebView(ctx).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    webViewClient = WebViewClient()
+                    // dsh web UI 未自带 viewport meta，默认按 980px 桌面宽度渲染；
+                    // 注入 width=device-width 后其响应式 CSS（@media）才命中手机布局
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = true
+                    settings.builtInZoomControls = true
+                    settings.displayZoomControls = false
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) {
+                            view.evaluateJavascript(
+                                """
+                                (function(){
+                                  if (document.querySelector('meta[name="viewport"]')) return;
+                                  var m = document.createElement('meta');
+                                  m.name = 'viewport';
+                                  m.content = 'width=device-width, initial-scale=1';
+                                  document.head.appendChild(m);
+                                })();
+                                """.trimIndent(),
+                                null,
+                            )
+                        }
+                    }
                     loadUrl(url)
                 }
             },
