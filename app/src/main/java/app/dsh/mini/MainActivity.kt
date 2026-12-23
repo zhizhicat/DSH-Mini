@@ -3,6 +3,8 @@ package app.dsh.mini
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
@@ -275,6 +277,21 @@ class MainActivity : ComponentActivity() {
                                 """.trimIndent(),
                                 null,
                             )
+                        }
+                    }
+                    // 页面 JS 报错直接 Toast 亮相（诊断用：黑屏时看得到原因）
+                    var toastCount = 0
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                            if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR && toastCount < 3) {
+                                toastCount++
+                                android.widget.Toast.makeText(
+                                    ctx,
+                                    "web: ${message.message().take(180)}",
+                                    android.widget.Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                            return true
                         }
                     }
                     loadUrl(url)
