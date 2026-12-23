@@ -267,9 +267,33 @@ class MainActivity : ComponentActivity() {
             }.getOrDefault("(无 stderr)")
             val jsPart = if (consoleErrors.isEmpty()) "" else "\n==== web console ====\n" + consoleErrors.takeLast(15).joinToString("\n")
             logText = (tail + jsPart).ifBlank { "(空)" }
-            webViewRef?.evaluateJavascript("(window.AndroidDiag || '(深度诊断未就绪，等页面加载5秒后再点)')") { v ->
-                logText = logText + "\n==== DIAG ====\n" + v.removeSurrounding("\"")
-            }
+            // 现场实验：读 dsh 的高度声明 → 注入 100% 链 → 即时回读高度变化
+            webViewRef?.evaluateJavascript(
+                """
+                (function(){
+                  var out = {};
+                  try {
+                    out.htmlInline = document.documentElement.getAttribute('style') || '(无内联style)';
+                    out.bodyInline = document.body ? (document.body.getAttribute('style') || '(无内联style)') : '(无body)';
+                    out.htmlH = getComputedStyle(document.documentElement).height;
+                    out.bodyH = document.body ? getComputedStyle(document.body).height : '?';
+                    var root = document.getElementById('root') || document.getElementById('app');
+                    out.rootH = root ? getComputedStyle(root).height : '(无root)';
+                    var st = document.createElement('style');
+                    st.textContent = 'html,body{height:100%!important;min-height:100%!important}'
+                      + '#root,#app{height:100%!important;min-height:100%!important}'
+                      + 'html{height:100vh!important}';
+                    document.head.appendChild(st);
+                    out.after = 'html:' + document.documentElement.offsetHeight
+                      + ' body:' + (document.body ? document.body.offsetHeight : -1)
+                      + ' root:' + (root ? root.offsetHeight : -1);
+                    var frame = root && root.querySelector('[class*="frame"]');
+                    if (frame) { var r = frame.getBoundingClientRect(); out.frame = Math.round(r.width) + 'x' + Math.round(r.height); }
+                  } catch (e) { out.err = String(e); }
+                  return JSON.stringify(out);
+                })();
+                """.trimIndent(),
+            ) { v -> logText = logText + "\n==== 注入实验 ====\n" + v }
         }
         Box(Modifier.fillMaxSize()) {
         AndroidView(
