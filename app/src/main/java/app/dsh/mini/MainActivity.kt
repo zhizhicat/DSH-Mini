@@ -302,16 +302,30 @@ class MainActivity : ComponentActivity() {
                                     var out = {};
                                     try {
                                       out.vw = window.innerWidth + 'x' + window.innerHeight;
-                                      out.bodyText = (document.body ? document.body.innerText : '').replace(/\\s+/g,' ').slice(0, 200);
                                       var root = document.getElementById('root') || document.getElementById('app') || document.body;
                                       out.rootKids = root ? root.children.length : -1;
+                                      // 主界面可见元素的几何信息（找排版塌陷层）
+                                      var vis = [];
+                                      var els = root.querySelectorAll('*');
+                                      for (var i = 0; i < els.length && vis.length < 14; i++) {
+                                        var el = els[i];
+                                        var r = el.getBoundingClientRect();
+                                        if (r.width < 2 && r.height < 2) continue;
+                                        var cs = getComputedStyle(el);
+                                        vis.push(el.tagName + '.' + String(el.className || '').split(' ')[0].slice(0, 24)
+                                          + ' [' + Math.round(r.x) + ',' + Math.round(r.y) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ']'
+                                          + ' ' + cs.position + ' fz=' + cs.fontSize);
+                                      }
+                                      out.vis = vis.length ? vis.join(' | ') : '(无可见元素)';
+                                      // html/body/#root 高度链
+                                      out.chain = ['html:' + document.documentElement.offsetHeight,
+                                        'body:' + (document.body ? document.body.offsetHeight : -1),
+                                        'root:' + (root ? root.offsetHeight : -1)].join(' ');
                                       var main = root && root.firstElementChild;
                                       if (main) {
                                         var cs = getComputedStyle(main);
-                                        out.main = main.tagName + ' display=' + cs.display + ' vis=' + cs.visibility + ' op=' + cs.opacity + ' h=' + main.offsetHeight;
-                                        out.mainText = (main.innerText || '').replace(/\\s+/g,' ').slice(0, 120);
+                                        out.main = main.tagName + ' display=' + cs.display + ' h=' + main.offsetHeight;
                                       }
-                                      out.wv = navigator.userAgent.slice(0, 120);
                                     } catch (e) { out.err = String(e); }
                                     window.AndroidDiag = JSON.stringify(out);
                                   }, 4000);
