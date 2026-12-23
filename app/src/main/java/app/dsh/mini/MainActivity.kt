@@ -318,7 +318,14 @@ class MainActivity : ComponentActivity() {
                 }
             },
             modifier = Modifier.fillMaxSize(),
-            update = { it.loadUrl(url) }
+            // 只在页面不在目标地址时加载：Compose 重组时反复 loadUrl 会把
+            // dsh 界面重置回 "Loading plugins…" 加载画面（v15 黑屏卡死的根源）
+            update = { w ->
+                val cur = w.url
+                if (cur == null || cur == "about:blank" || !cur.startsWith(url.substringBefore("&token="))) {
+                    w.loadUrl(url)
+                }
+            }
         )
     }
 }
