@@ -2,6 +2,7 @@ package app.dsh.mini.engine
 
 import java.io.BufferedReader
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 
 /**
@@ -65,8 +66,16 @@ object EngineManager {
         }
         process = pb.start()
 
-        // stdout 行监听：捕获 `dsh web:` 就绪行
+        // stderr 落盘：引擎崩溃时供诊断（MainActivity 读尾巴显示）
         val p = process!!
+        val errFile = File(dshHome, "tmp/engine.err")
+        File(dshHome, "tmp").mkdirs()
+        errFile.delete()
+        Thread {
+            runCatching { p.errorStream.copyTo(FileOutputStream(errFile)) }
+        }.start()
+
+        // stdout 行监听：捕获 `dsh web:` 就绪行
         Thread {
             try {
                 BufferedReader(InputStreamReader(p.inputStream)).useLines { lines ->

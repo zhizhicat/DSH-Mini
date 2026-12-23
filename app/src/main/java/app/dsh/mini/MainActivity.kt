@@ -116,7 +116,11 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         if (uiState == UiState.Running || uiState == UiState.Starting) {
                             uiState = UiState.IdleReady
-                            lastError = "引擎已退出（code $code）"
+                            val errTail = runCatching {
+                                File(filesDir, "dsh/tmp/engine.err").readText().trim().takeLast(500)
+                            }.getOrDefault("")
+                            lastError = "引擎已退出（code $code）" +
+                                (if (errTail.isNotEmpty()) "\n----\n$errTail" else "")
                         }
                     }
                 },
