@@ -8,11 +8,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Extract libc++_shared.so from NDK
+      - name: Extract libc++_shared.so from NDK r30
         run: |
-          curl -sSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+          curl -sSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r30-linux.zip
           unzip -q /tmp/ndk.zip -d /tmp
-          SO=/tmp/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so
+          SO=$(find /tmp/android-ndk-r30*/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android -name libc++_shared.so | head -1)
           ls -lh $SO
           mkdir -p out
           cp $SO out/libc++_shared.so
