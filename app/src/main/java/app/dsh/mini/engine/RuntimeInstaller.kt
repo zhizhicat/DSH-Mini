@@ -39,3 +39,93 @@ object RuntimeInstaller {
             context.assets.open("runtime/bash.aarch64").use { input ->
                 FileOutputStream(l.bashBin).use { input.copyTo(it) }
             }
+t
+            ProcessBuilder("chmod", "0700", l.bashBin.absolutePath).start().waitFor()
+            onProgress(0.05)
+
+            onStage("下载运行时")
+            val bundleTar = File(l.tmpDir, "runtime-bundle.tar.gz")
+            download(BUNDLE_URL, bundleTar) { frac -> onProgress(0.05 + frac * 0.40) }
+
+            onStage("解压运行时")
+            extractTarGz(bundleTar, l.dshHome)
+            bundleTar.delete()
+            onProgress(0.55)
+
+            onStage("安装 DSH 内核")
+            val npm = ProcessBuilder(
+                l.nodeBin.absolutePath, l.npmCli.absolutePath,
+                "install", "--prefix", File(l.dshHome, "dsh").absolutePath,
+                "--registry", NPM_REGISTRY,
+                DSH_KERNEL_VERSION,
+                "--no-audit", "--no-fund", "--loglevel", "error",
+            ).apply {
+                environment()["PATH"] = "${l.binDir.absolutePath}:/system/bin:/system/xbin"
+                environment()["HOME"] = l.dshHome.absolutePath
+                environment()["TMPDIR"] = l.tmpDir.absolutePath
+            }
+            val npmProc = npm.start()
+            npmProc.inputStream.use { it.copyTo(FileOutputStream(File(l.tmpDir, "npm-install.log"))) }
+            npmProc.errorStream.use { it.copyTo(FileOutputStream(File(l.tmpDir, "npm-install.err"), true)) }
+            val code = npmProc.waitFor()
+            check(code == 0) { "npm install failed (exit $code)" }
+            onProgress(1.0)
+
+            writeManifest(l)
+        }
+
+    private fun download(url: String, target: File, onFraction: (Double) -> Unit) {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15000
+        conn.readTimeout = 30000
+        conn.instanceFollowRedirects = true
+        conn.connect()
+        check(conn.responseCode in 200..299) { "download failed: HTTP ${conn.responseCode}" }
+        val total = conn.contentLengthLong.takeIf { it > 0 } ?: -1
+        conn.inputStream.use { input ->
+            FileOutputStream(target).use { out ->
+                val buf = ByteArray(65536)
+                var read = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    read += n
+                    if (total > 0) onFraction((read.toDouble() / total).coerceIn(0.0, 1.0))
+                }
+            }
+        }
+        conn.disconnect()
+    }
+
+    private fun extractTarGz(tarGz: File, dest: File) {
+        GZIPInputStream(BufferedInputStream(tarGz.inputStream())).use { gzip ->
+            java.util.tar.TarArchiveInputStream(gzip).use { tar ->
+                while (true) {
+                    val entry = tar.nextTarEntry ?: break
+                    val outFile = File(dest, entry.name)
+                    if (entry.isDirectory) {
+                        outFile.mkdirs()
+                        continue
+                    }
+                    outFile.parentFile?.mkdirs()
+                    FileOutputStream(outFile).use { tar.copyTo(it) }
+                    if (entry.mode and 0x111 != 0) {
+                        ProcessBuilder("chmod", Integer.toOctalString(entry.mode), outFile.absolutePath).start().waitFor()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun writeManifest(l: Layout) {
+        l.manifest.writeText(
+            "{\n" +
+            "  \"bash\": {\"path\": \"bin/bash\", \"linked\": \"dynamic\"},\n" +
+            "  \"node\": {\"version\": \"24.24.0\", \"path\": \"node/bin/node\"},\n" +
+            "  \"npm\": {\"path\": \"node/lib/node_modules/npm\"},\n" +
+            "  \"dsh\": {\"version\": \"" + DSH_KERNEL_VERSION + "\", \"profile\": \"web\"}\n" +
+            "}\n"
+        )
+    }
+}
