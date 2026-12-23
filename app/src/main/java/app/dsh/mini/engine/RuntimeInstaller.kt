@@ -13,8 +13,15 @@ object RuntimeInstaller {
 
     const val DSH_KERNEL_VERSION = "@deepseek-ai/dsh@0.3.0-rc.4"
     const val NPM_REGISTRY = "https://registry.npmmirror.com"
-    private const val BUNDLE_URL =
-        "https://github.com/zhizhicat/DSH-Mini/releases/download/runtime-v0.0.1/runtime-bundle-aarch64.tar.gz"
+    private const val BUNDLE_PATH =
+        "zhizhicat/DSH-Mini/releases/download/runtime-v0.0.1/runtime-bundle-aarch64.tar.gz"
+
+    // 下载源列表：直连优先，国内网络自动 fallback 到加速镜像
+    private val BUNDLE_SOURCES = listOf(
+        "https://github.com/$BUNDLE_PATH",
+        "https://gh-proxy.com/https://github.com/$BUNDLE_PATH",
+        "https://ghproxy.net/https://github.com/$BUNDLE_PATH",
+    )
 
     data class Layout(val dshHome: File) {
         val binDir: File get() = File(dshHome, "bin")
@@ -45,7 +52,20 @@ object RuntimeInstaller {
 
             onStage("下载运行时")
             val bundleTar = File(l.tmpDir, "runtime-bundle.tar.gz")
-            download(BUNDLE_URL, bundleTar) { frac -> onProgress(0.05 + frac * 0.40) }
+            var lastErr: Exception? = null
+            var ok = false
+            for (src in BUNDLE_SOURCES) {
+                try {
+                    onStage("下载运行时（${hostOf(src)}）")
+                    download(src, bundleTar) { frac -> onProgress(0.05 + frac * 0.40) }
+                    ok = true
+                    break
+                } catch (e: Exception) {
+                    lastErr = e
+                    bundleTar.delete()
+                }
+            }
+            if (!ok) throw (lastErr ?: IllegalStateException("all download sources failed"))
 
             onStage("解压运行时")
             extractTarGz(bundleTar, l.dshHome) { count ->
@@ -81,6 +101,9 @@ object RuntimeInstaller {
 
             writeManifest(l)
         }
+
+    private fun hostOf(url: String): String =
+        runCatching { URL(url).host }.getOrDefault(url)
 
     private fun download(url: String, target: File, onFraction: (Double) -> Unit) {
         val conn = URL(url).openConnection() as HttpURLConnection
