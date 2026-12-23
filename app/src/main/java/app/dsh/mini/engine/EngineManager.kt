@@ -64,6 +64,10 @@ object EngineManager {
             environment()["LD_LIBRARY_PATH"] = File(dshHome, "node/lib").absolutePath
             environment()["HOME"] = dshHome.absolutePath
             environment()["TMPDIR"] = File(dshHome, "tmp").absolutePath
+            // 内核用 cwd 创建默认工作区：不设则落在 "/" 上报"无法创建默认工作区"
+            val ws = File(dshHome, "workspace")
+            ws.mkdirs()
+            directory(ws)
         }
         process = pb.start()
 
