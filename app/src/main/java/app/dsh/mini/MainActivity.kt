@@ -268,6 +268,10 @@ class MainActivity : ComponentActivity() {
             val jsPart = if (consoleErrors.isEmpty()) "" else "\n==== web console ====\n" + consoleErrors.takeLast(15).joinToString("\n")
             logText = (tail + jsPart).ifBlank { "(空)" }
             logText = "==== 浏览器对照地址（复制到浏览器打开，和 WebView 对照）====\n" + url + "\n\n" + logText
+            // WebView View 层物理高度（区分 View 0 高 vs 页面布局塌陷）
+            webViewRef?.let {
+                logText = "==== View 层 ====\nview.height=${it.height}px view.width=${it.width}px contentHeight=${it.contentHeight}px\n\n" + logText
+            }
             // 现场实验：读 dsh 的高度声明 → 注入 100% 链 → 即时回读高度变化
             webViewRef?.evaluateJavascript(
                 """
@@ -290,6 +294,16 @@ class MainActivity : ComponentActivity() {
                       + ' root:' + (root ? root.offsetHeight : -1);
                     var frame = root && root.querySelector('[class*="frame"]');
                     if (frame) { var r = frame.getBoundingClientRect(); out.frame = Math.round(r.width) + 'x' + Math.round(r.height); }
+                    // 视觉实验：注入两个 px 高度色块，看 WebView 渲染管线是否正常
+                    var red = document.createElement('div');
+                    red.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:120px;background:red;color:#fff;font-size:24px;z-index:99999;text-align:center;line-height:120px;';
+                    red.textContent = 'FIXED-RED';
+                    var green = document.createElement('div');
+                    green.style.cssText = 'position:absolute;top:140px;left:0;width:100%;height:120px;background:green;color:#fff;font-size:24px;z-index:99999;text-align:center;line-height:120px;';
+                    green.textContent = 'ABS-GREEN';
+                    (document.body || document.documentElement).appendChild(red);
+                    (document.body || document.documentElement).appendChild(green);
+                    out.blocks = 'red+green injected';
                   } catch (e) { out.err = String(e); }
                   return JSON.stringify(out);
                 })();
