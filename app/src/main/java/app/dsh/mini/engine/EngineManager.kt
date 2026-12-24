@@ -188,15 +188,25 @@ object EngineManager {
                 nativeSrc.copyTo(File(d, "require_builtin.node"), overwrite = true)
             }
         }
-        // v53 实验：登录时 SIGSEGV，头号嫌疑 = require_builtin.node native 调用
-        // （登录前从未真正执行，require 成功≠调用安全）。强制走 JS stub（语义等价
-        // 的无限制变体）做 A/B：登录不崩则钉死凶手；若仍崩，--report-on-fatalerror
-        // 的诊断报告（native 帧接档）会落 tmp 供尸检。
+        // v53 实验结论：JS stub 连启动都过不了——内核经 requireBuiltin 加载
+        // internal/modules/esm_loader 等内部模块，普通 require 对 internal/* 必然
+        // MODULE_NOT_FOUND（v54 stderr 实证）。故 native binding 是必需品，恢复
+        // v52 双命名落位 + 原版入口；登录 SIGSEGV 另寻真凶（--report-on-fatalerror
+        // 已常驻，崩溃时诊断报告落 tmp 含 native 帧接档）。
+        val anyBinding = destDirs.any { File(pkgDir, "$it/require_builtin.node").isFile }
         val indexJs = File(pkgDir, "lib/index.js")
+        if (anyBinding) {
+            // native binding 就位：若 lib/index.js 曾被 stub 覆盖则恢复原版入口
+            if (indexJs.exists() && indexJs.readText().contains("js-stub")) {
+                indexJs.writeText(NARB_ORIGINAL_INDEX)
+            }
+            return
+        }
+        // 兜底：bundle 未释放 native 版时退回 stub（启动会因 internal/* 不可加载
+        // 而失败，但报错明确指向缺 binding，好过静默）
         if (indexJs.exists() && !indexJs.readText().contains("js-stub")) {
             indexJs.writeText(JS_STUB_INDEX)
         }
-        return
     }
 
     /** JS stub 版 node-addon-require-builtin 入口（v53 起强制使用，native 嫌疑待排除） */
