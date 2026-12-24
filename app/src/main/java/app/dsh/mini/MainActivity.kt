@@ -1101,13 +1101,13 @@ class MainActivity : ComponentActivity() {
             }
 
                 if (section == "运行时") SettingGroup {
-                SettingInfoRow(fg, sub, "Node 运行时", nodeVer)
-                SettingInfoRow(fg, sub, "Bash 运行时", bashVer)
-                SettingInfoRow(fg, sub, "DSH 内核", dshVer)
                 SettingRow(fg = fg, onClick = { openSection("下载源与版本", "运行时") }) {
                     Text("下载源与版本", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     ArrowIcon(left = false, color = sub, size = 14)
                 }
+                SettingInfoRow(fg, sub, "Node 运行时", nodeVer)
+                SettingInfoRow(fg, sub, "Bash 运行时", bashVer)
+                SettingInfoRow(fg, sub, "DSH 内核", dshVer)
                 SettingRow(fg = fg, onClick = { showReinstallDialog = true }) {
                     Text("卸载运行时", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Text("移除内核与运行时", color = sub, fontSize = 12.sp)
@@ -1137,14 +1137,14 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.height(12.dp))
                         DownloadCard(
                             bg = bg, fg = fg, sub = sub,
-                            title = "Node.js", subtitle = "运行时包",
+                            title = "Node.js",
                             version = nSel.version, versions = cfg.node.map { it.version },
                             sources = bundleUrls, prefKey = "bundle_source",
                         ) { v -> pickNode(v) }
                         Spacer(Modifier.height(12.dp))
                         DownloadCard(
                             bg = bg, fg = fg, sub = sub,
-                            title = "DSH 内核", subtitle = "共 ${cfg.dsh.size} 个可选版本",
+                            title = "DSH 内核",
                             version = dSel.version, versions = cfg.dsh.map { it.version },
                             sources = npmUrls, prefKey = "npm_source",
                         ) { v ->
@@ -1345,14 +1345,14 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 「下载源与版本」页的一张卡片：左上角名称 + 说明，右上角版本选择框（与名称那一行上下对齐），
+     * 「下载源与版本」页的一张卡片：左上角粗体名称，右上角版本选择框（同一行、垂直居中对齐），
      * 下面一排源标签：「自动选择」+ 各源及其最近一次测速；点标签即保存为该类的源偏好。
      */
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
     private fun DownloadCard(
         bg: Color, fg: Color, sub: Color,
-        title: String, subtitle: String,
+        title: String,
         version: String, versions: List<String>,
         sources: List<String>, prefKey: String,
         onPickVersion: (String) -> Unit,
@@ -1367,16 +1367,11 @@ class MainActivity : ComponentActivity() {
             modifier = Modifier
                 .fillMaxWidth()
                 .background(cardBg, RoundedCornerShape(12.dp))
-                .padding(14.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f)) {
-                    // 名称与右侧版本框各占同样的 20dp 高度并各自垂直居中，两行文字因此对齐
-                    Box(Modifier.height(20.dp), contentAlignment = Alignment.CenterStart) {
-                        Text(title, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Text(subtitle, color = sub, fontSize = 12.sp)
-                }
+            // 名称与版本框放在同一行里垂直居中，两者的中线自然对齐（不靠固定高度去凑）
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Box(
                     modifier = Modifier
                         .height(20.dp)

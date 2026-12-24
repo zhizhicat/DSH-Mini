@@ -3,10 +3,15 @@
   "minAppVersion": 92,
   "sources": {
     "bundle": [
-      "https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-aarch64.tar.gz"
+      "https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-aarch64.tar.gz",
+      "https://ghproxy.net/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-aarch64.tar.gz",
+      "https://gh-proxy.com/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-aarch64.tar.gz"
     ],
     "npmRegistry": [
-      "https://registry.npmmirror.com"
+      "https://registry.npmmirror.com",
+      "https://mirrors.huaweicloud.com/repository/npm",
+      "https://mirrors.cloud.tencent.com/npm",
+      "https://registry.npmjs.org"
     ]
   },
   "default": {

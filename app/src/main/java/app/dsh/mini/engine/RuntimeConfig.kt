@@ -170,7 +170,7 @@ object RuntimeConfig {
 
     /** 源在界面上的名字 */
     fun labelOf(url: String): String = when (hostOf(url)) {
-        "github.com" -> "GitHub 直连"
+        "github.com", "raw.githubusercontent.com" -> "GitHub 直连"
         "cdn.jsdelivr.net" -> "jsDelivr"
         "registry.npmmirror.com" -> "npmmirror"
         "mirrors.huaweicloud.com" -> "华为云"
