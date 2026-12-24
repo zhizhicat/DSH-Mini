@@ -15,8 +15,8 @@ android {
         // exec() 应用数据目录内的二进制（node/bash 必须可执行）；侧载分发不受
         // Play targetSdk 政策约束，Termux 同款路线
         targetSdk = 28
-        versionCode = 92
-        versionName = "0.0.1-92"
+        versionCode = 93
+        versionName = "0.0.1-93"
     }
 
     signingConfigs {

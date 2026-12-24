@@ -1409,7 +1409,8 @@ class MainActivity : ComponentActivity() {
                 onDismissRequest = { showDialog = false },
                 title = { Text(title) },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 360.dp)) {
+                    // 先限高再挂滚动：限高要作用在滚动框上，写在滚动后面会落到内容上，结果是被裁掉却滚不动
+                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                         for (v in versions) {
                             Row(
                                 modifier = Modifier
