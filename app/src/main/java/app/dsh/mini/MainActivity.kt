@@ -592,7 +592,12 @@ class MainActivity : ComponentActivity() {
                     Text("安装日志", color = fg, fontSize = 14.sp)
                 }
                 SettingRow(fg = fg, onClick = {
-                    openLog("引擎日志", listOf(File(layout.dshHome, "tmp/engine.log")))
+                    // 引擎日志 + 崩溃诊断报告（--report-on-fatalerror 落盘的 report.*.json，取最新一份）
+                    val reports = layout.dshHome.listFiles()
+                        ?.filter { it.name.startsWith("report.") && it.name.endsWith(".json") }
+                        ?.sortedByDescending { it.lastModified() }
+                        ?.take(1) ?: emptyList()
+                    openLog("引擎日志", listOf(File(layout.dshHome, "tmp/engine.log")) + reports)
                 }) {
                     Text("引擎日志", color = fg, fontSize = 14.sp)
                 }
