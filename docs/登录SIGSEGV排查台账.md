@@ -149,3 +149,10 @@
 - 改法：`RuntimeInstaller.localVersions()` 现读——node=`node -p process.versions.node`、bash=`bash --version` 首行取 x.y.z（均带超时与 LD_LIBRARY_PATH）、dsh 读 `dsh/node_modules/@deepseek-ai/dsh/package.json` 的 version；设置页后台读取（读取中/读取失败/未安装三种占位）并新增「Bash 运行时」一行；manifest 的 version 字段改记现读值、dsh 另记 `spec`；删除 `BASH_VERSION`/`NODE_VERSION` 常量
 - 设计意图（宝宝要求）：为将来自由选择 node/DSH 运行时版本做准备——显示值只取决于手机上的实际文件
 - **未验证（需真机）**：设置页三项显示应为 Node 24.24.0 / Bash 5.3.20 / DSH 内核 0.3.0-rc.4
+- 23:59 真机验证通过：宝宝反馈「显示正常」[事实：宝宝口头]
+
+## 2026-12-25 00:01 v64：设置页版本在卸载/安装完成后即时刷新
+
+- 缺口（v63 自查发现）：版本只在进入设置页时读一次（`LaunchedEffect(Unit)`），停留在本页点「卸载运行时」或等安装完成，三项不会跟着变，须退出再进
+- 改法：以「已有可用运行时」（`uiState` 既非 NotInstalled 也非 Installing）为重读触发点，切换时先清旧值再后台读；启动/停止引擎不触发重读（避免每次起停都拉起 node/bash 子进程）
+- **未验证（需真机）**：设置页内卸载后三项应变为「未安装」；重新安装完成后应自动显示新版本

@@ -585,19 +585,23 @@ class MainActivity : ComponentActivity() {
         var logTitle by remember { mutableStateOf("") }
         var logBody by remember { mutableStateOf("") }
 
-        // 运行时版本：从手机上实际装的二进制/文件现读（后台读取，读的过程中先显示占位）
-        val rtInstalled = RuntimeInstaller.isInstalled(layout)
+        // 运行时版本：从手机上实际装的二进制/文件现读（后台读取，读的过程中先显示占位）。
+        // 以"是否已有可用运行时"为重新读取的触发点：在本页卸载/安装完成后立即刷新，
+        // 不必退出设置页再进；启动/停止引擎不触发重读
+        val rtReady = uiState != UiState.NotInstalled && uiState != UiState.Installing
         var rtVersions by remember { mutableStateOf<RuntimeInstaller.LocalVersions?>(null) }
-        LaunchedEffect(Unit) {
+        LaunchedEffect(rtReady) {
+            // 先清旧值再读，卸载后不会残留上一版的版本号
+            rtVersions = null
             rtVersions = withContext(Dispatchers.IO) {
-                if (rtInstalled) RuntimeInstaller.localVersions(layout)
+                if (rtReady && RuntimeInstaller.isInstalled(layout)) RuntimeInstaller.localVersions(layout)
                 else RuntimeInstaller.LocalVersions(null, null, null)
             }
         }
         fun shown(v: String?, fail: String) = v ?: if (rtVersions == null) "读取中…" else fail
-        val nodeVer = shown(rtVersions?.node, if (rtInstalled) "读取失败" else "未安装")
-        val bashVer = shown(rtVersions?.bash, if (rtInstalled) "读取失败" else "未安装")
-        val dshVer = shown(rtVersions?.dsh, if (rtInstalled) "读取失败" else "未安装")
+        val nodeVer = shown(rtVersions?.node, if (rtReady) "读取失败" else "未安装")
+        val bashVer = shown(rtVersions?.bash, if (rtReady) "读取失败" else "未安装")
+        val dshVer = shown(rtVersions?.dsh, if (rtReady) "读取失败" else "未安装")
         val appVer = remember {
             runCatching {
                 ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
