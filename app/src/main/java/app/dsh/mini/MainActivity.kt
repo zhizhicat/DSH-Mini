@@ -556,7 +556,7 @@ class MainActivity : ComponentActivity() {
             ) { WebScreen(engineUrl!!) }
         }
         when (page) {
-            2 -> Box(Modifier.fillMaxSize().zIndex(1f)) { SettingsPage(dark) }
+            2 -> Box(Modifier.fillMaxSize().zIndex(1f)) { key(page) { SettingsPage(dark) } }
             else -> Box(Modifier.fillMaxSize().zIndex(if (page == 1) 0f else 1f)) {
         Column(
             modifier = Modifier
@@ -942,7 +942,7 @@ class MainActivity : ComponentActivity() {
 
                 if (section == "主题") SettingGroup {
                 SettingRow(fg = fg, onClick = { showThemeDialog = true }) {
-                    Text("主题设置", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text("外观", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Text(themeLabel(themeMode), color = sub, fontSize = 12.sp)
                 }
                 }
@@ -995,7 +995,10 @@ class MainActivity : ComponentActivity() {
 
                 if (section == "关于") SettingGroup {
                 SettingInfoRow(fg, sub, "应用版本", appVer)
-                SettingInfoRow(fg, sub, "上游", "@deepseek-ai/dsh (AGPL-3.0)")
+                SettingRow(fg = fg, onClick = { openInBrowser(ctx, "https://github.com/zhizhicat/DSH-Mini") }) {
+                    Text("项目地址", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    ArrowIcon(left = false, color = sub, size = 14)
+                }
                 }
                 }
         }
@@ -1140,6 +1143,16 @@ class MainActivity : ComponentActivity() {
             content = content,
         )
         Spacer(Modifier.height(8.dp))
+    }
+
+    // 用系统浏览器打开外部链接；没有能打开的应用时静默忽略，不让 App 崩溃
+    private fun openInBrowser(ctx: android.content.Context, url: String) {
+        runCatching {
+            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).let {
+                it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(it)
+            }
+        }
     }
 
     @Composable
