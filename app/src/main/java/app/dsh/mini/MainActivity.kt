@@ -981,7 +981,13 @@ class MainActivity : ComponentActivity() {
             sectionBack = back
             section = name
         }
-        BackHandler(enabled = section != null) { section = sectionBack }
+        // 返回上一层，同时把「上一层是谁」清掉：回退后的页面若自己没有上一层，下次返回就该回设置首页
+        // （v96 及之前没清，从「下载源与版本」回到「运行时」后再按返回会原地不动）
+        fun closeSection() {
+            section = sectionBack
+            sectionBack = null
+        }
+        BackHandler(enabled = section != null) { closeSection() }
         var logTitle by remember { mutableStateOf("") }
         var logBody by remember { mutableStateOf("") }
         // 下载源与版本页：选了比已安装更旧的 DSH 版本时先确认卸载
@@ -1043,7 +1049,7 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { section = sectionBack }
+                            .clickable { closeSection() }
                             .padding(end = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
