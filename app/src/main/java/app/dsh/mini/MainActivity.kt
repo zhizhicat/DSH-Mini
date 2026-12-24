@@ -44,6 +44,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -760,22 +761,23 @@ class MainActivity : ComponentActivity() {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(10.dp))
-            // 标题行：首页居中显示"设置"；分类页左上角是返回箭头 + 分类名（与标题同一行高）
-            Box(Modifier.fillMaxWidth().height(28.dp)) {
+            // 标题行：与首页标题同一排法（顶部对齐，不做垂直居中，避免观感下沉）。
+            // 首页居中显示"设置"；分类页左上角是返回箭头 + 分类名，靠左不居中
+            Box(Modifier.fillMaxWidth()) {
                 if (section == null) {
-                    Text("设置", color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
+                    Text("设置", color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.TopCenter))
                 } else {
                     Row(
                         modifier = Modifier
-                            .align(Alignment.CenterStart)
+                            .align(Alignment.TopStart)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { section = null }
-                            .padding(end = 12.dp, top = 2.dp, bottom = 2.dp),
+                            .padding(end = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ArrowIcon(left = true, color = fg, size = 18)
                         Spacer(Modifier.width(8.dp))
-                        Text(section ?: "", color = fg, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(section ?: "", color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -798,6 +800,7 @@ class MainActivity : ComponentActivity() {
                     val track = if (isSystemInDarkTheme()) Color(0xFF39393D) else Color(0xFFD1D1D6)
                     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
                         Switch(
+                            modifier = Modifier.scale(0.85f),
                             checked = autoEnter,
                             onCheckedChange = {
                                 autoEnter = it
