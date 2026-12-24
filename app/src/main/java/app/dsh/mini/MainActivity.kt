@@ -105,7 +105,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -546,9 +545,6 @@ class MainActivity : ComponentActivity() {
         // 底栏收起状态（提前到这里声明：网页层要用它决定底部留白）
         var barShrunk by remember { mutableStateOf(false) }
         var barHidden by remember { mutableStateOf(false) }
-        // DSH 页网页始终铺满整屏（留白不恢复）：底栏层级高于网页层，展开时直接盖在网页上
-        val webInset by animateDpAsState(if (page == 1) 0.dp else 68.dp, tween(320), label = "webInset")
-
         Box(Modifier.fillMaxSize().background(bg)) {
         // DSH WebView 常驻层：不随页签切换销毁重建（切走仅隐藏，回来原样恢复，
         // 避免 WebUI 每次进入都重载刷新）。层随引擎生命周期存在。
@@ -557,7 +553,7 @@ class MainActivity : ComponentActivity() {
                 Modifier.fillMaxSize()
                     .zIndex(if (page == 1) 1f else 0f)
                     .alpha(if (page == 1) 1f else 0f),
-            ) { WebScreen(engineUrl!!, webInset) }
+            ) { WebScreen(engineUrl!!) }
         }
         when (page) {
             2 -> Box(Modifier.fillMaxSize().zIndex(1f)) { SettingsPage(dark) }
@@ -1237,7 +1233,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun WebScreen(url: String, bottomInset: Dp) {
+    private fun WebScreen(url: String) {
         val ctx = LocalContext.current
         // 弹窗配色跟随应用主题
         val dark = appIsDark()
@@ -1471,7 +1467,8 @@ class MainActivity : ComponentActivity() {
                     ))
                 }
             },
-            modifier = Modifier.fillMaxSize().padding(bottom = bottomInset),
+            // 网页始终铺满整屏，不留底栏位置：底栏层级高于网页，展开时直接盖在网页上
+            modifier = Modifier.fillMaxSize(),
             // 只在页面不在目标地址时加载：Compose 重组时反复 loadUrl 会把
             // dsh 界面重置回 "Loading plugins…" 加载画面（v15 黑屏卡死的根源）
             update = { _ ->
