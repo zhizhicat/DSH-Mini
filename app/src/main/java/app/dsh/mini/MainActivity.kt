@@ -742,7 +742,7 @@ class MainActivity : ComponentActivity() {
             Modifier.width(barW)
         } else Modifier
         val slideX by animateDpAsState(
-            targetValue = if (barHidden) -((screenW / 2) - 20 - (ringDp.value / 2)).dp else 0.dp,
+            targetValue = if (barHidden) ((screenW / 2) - 20 - (ringDp.value / 2)).dp else 0.dp,   // 收起后停在右下角
             animationSpec = tween(360, easing = FastOutSlowInEasing),
             label = "slideX",
         )
