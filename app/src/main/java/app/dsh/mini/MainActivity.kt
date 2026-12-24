@@ -716,11 +716,16 @@ class MainActivity : ComponentActivity() {
         val density = LocalDensity.current
         val ringDp = with(density) { barH.toDp() }
         val capsule = if (dark) Color(0xF217181B) else Color(0xF2F2F2F2)
-        val barW by animateDpAsState(
-            targetValue = if (barShrunk) ringDp else with(density) { barFullW.toDp() },
-            animationSpec = tween(if (barShrunk) 340 else 340, easing = FastOutSlowInEasing),
-            label = "barW",
-        )
+        // 宽度动画：只在量到自然宽度之后才启用，起始值直接取满宽（避免从 0 起播）；
+        // 自然宽度只在第一次测量时记录一次，否则「约束后的宽度」会被反复当成自然宽度，越量越窄
+        val wMod = if (barFullW > 0) {
+            val barW by animateDpAsState(
+                targetValue = if (barShrunk) ringDp else with(density) { barFullW.toDp() },
+                animationSpec = tween(340, easing = FastOutSlowInEasing),
+                label = "barW",
+            )
+            Modifier.width(barW)
+        } else Modifier
         val slideX by animateDpAsState(
             targetValue = if (barHidden) -((screenW / 2) - 20 - (ringDp.value / 2)).dp else 0.dp,
             animationSpec = tween(360, easing = FastOutSlowInEasing),
@@ -736,8 +741,8 @@ class MainActivity : ComponentActivity() {
                 .navigationBarsPadding()
                 .padding(bottom = 12.dp)
                 .offset(x = slideX)
-                .onSizeChanged { if (!barShrunk) { barFullW = it.width; barH = it.height } }
-                .let { if (barFullW > 0) it.width(barW) else it }
+                .onSizeChanged { if (barFullW == 0 && it.width > 0) { barFullW = it.width; barH = it.height } }
+                .then(wMod)
                 .clipToBounds()
                 .background(barBg, RoundedCornerShape(999.dp))
                 .border(1.dp, if (barShrunk) sub else Color.Transparent, RoundedCornerShape(999.dp))
