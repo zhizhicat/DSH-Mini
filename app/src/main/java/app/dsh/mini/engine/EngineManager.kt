@@ -53,17 +53,19 @@ object EngineManager {
         ensureRequireBuiltinBinding(dshHome)
 
         readyUrl = null
-        val pb = ProcessBuilder(
-            nodeBin.absolutePath,
-            // 堆上限等引擎选项直接进 argv（DSH-Android 实证：安卓上 NODE_OPTIONS 不保证生效）
-            *nodeArgs.toTypedArray(),
-            kernelBin.absolutePath,
-            "--profile", "web",
-            "--no-open",
-            "--port", port.toString(),
-        ).apply {
-            // stdout+stderr 合并：引擎正常运行日志在 stdout，只收 stderr 会近乎全空
-            redirectErrorStream()
+        val argv = buildList {
+            add(nodeBin.absolutePath)
+            addAll(nodeArgs)
+            add(kernelBin.absolutePath)
+            add("--profile")
+            add("web")
+            add("--no-open")
+            add("--port")
+            add(port.toString())
+        }
+        val pb = ProcessBuilder(argv).apply {
+            // stdout、stderr 分流落盘：合并流在"启动即死"时会互相吞行，
+            // 独立文件才能看清 node 到底说了什么（诊断定案用）
             environment().putAll(extraEnv)
             environment()["DSH_HOME"] = dshHome.absolutePath
             environment()["PATH"] = "${bashBin.parentFile.absolutePath}:/system/bin:/system/xbin"
@@ -78,28 +80,62 @@ object EngineManager {
         }
         process = pb.start()
 
-        // 全量日志落盘 tmp/engine.log：逐行写文件，同时捕获 `dsh web:` 就绪行
-        val p = process!!
+        // 诊断头：node 自检 + 完整 argv，启动失败时一眼分辨"node 坏了"还是"参数/兼容层坏了"
         val logFile = File(dshHome, "tmp/engine.log")
+        val errFile = File(dshHome, "tmp/engine.err.log")
         File(dshHome, "tmp").mkdirs()
         logFile.delete()
+        errFile.delete()
+        val header = StringBuilder().apply {
+            appendLine("---- DSH-Mini 诊断头 ----")
+            appendLine("argv: " + argv.joinToString(" "))
+            runCatching {
+                val v = ProcessBuilder(nodeBin.absolutePath, "--version").apply {
+                    environment()["LD_LIBRARY_PATH"] = File(dshHome, "node/lib").absolutePath
+                }.start().inputStream.bufferedReader().readText().trim()
+                appendLine("node --version: $v")
+            }.onFailure {
+                appendLine("node --version: 失败 ${it.message}")
+            }
+            appendLine("------------------------")
+        }
+        File(dshHome, "tmp/engine.log").appendText(header.toString())
+
+        val p = process!!
         Thread {
+            val out = java.io.BufferedWriter(java.io.FileWriter(logFile, true))
+            val err = java.io.BufferedWriter(java.io.FileWriter(errFile))
             try {
-                val w = java.io.BufferedWriter(java.io.FileWriter(logFile))
-                BufferedReader(java.io.InputStreamReader(p.inputStream)).useLines { lines ->
-                    for (line in lines) {
-                        w.write(line)
-                        w.newLine()
-                        w.flush()
-                        if (line.startsWith("dsh web: ")) {
-                            readyUrl = line.removePrefix("dsh web: ").trim()
-                            readyUrl?.let(onReady)
+                val outFuture = java.util.concurrent.CompletableFuture.runAsync {
+                    BufferedReader(java.io.InputStreamReader(p.inputStream)).useLines { lines ->
+                        for (line in lines) {
+                            synchronized(out) {
+                                out.write(line)
+                                out.newLine()
+                                out.flush()
+                            }
+                            if (line.startsWith("dsh web: ")) {
+                                readyUrl = line.removePrefix("dsh web: ").trim()
+                                readyUrl?.let(onReady)
+                            }
                         }
                     }
                 }
-                w.close()
+                BufferedReader(java.io.InputStreamReader(p.errorStream)).useLines { lines ->
+                    for (line in lines) {
+                        synchronized(err) {
+                            err.write(line)
+                            err.newLine()
+                            err.flush()
+                        }
+                    }
+                }
+                outFuture.get()
             } catch (_: Exception) {
                 // 进程被杀或流关闭，静默
+            } finally {
+                runCatching { out.close() }
+                runCatching { err.close() }
             }
             val code = p.waitFor()
             process = null
