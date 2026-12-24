@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -230,10 +231,14 @@ class MainActivity : ComponentActivity() {
                 .padding(bottom = 96.dp),
             verticalArrangement = Arrangement.Top
         ) {
+            // 兼容写法：卡高 = 屏幕剩余高度的 26%，随任何设备的可用空间等比缩放
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth()
+            ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 200.dp)
+                    .height(maxHeight * 0.26f)
                     .background(card, RoundedCornerShape(16.dp))
                     .padding(20.dp)
             ) {
@@ -292,6 +297,7 @@ class MainActivity : ComponentActivity() {
                         Text(lastError!!, color = sub, fontSize = 12.sp)
                     }
                 }
+            }
             }
 
             Spacer(Modifier.height(16.dp))
