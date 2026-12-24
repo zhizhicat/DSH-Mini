@@ -66,12 +66,28 @@ object EngineManager {
             add("--port")
             add(port.toString())
         }
+        // su 闸门（同官方安卓版做法）：PATH 首位放一个只报错的 su 遮罩，
+        // AI 子进程调用 su 一律失败，覆盖系统的 /system/bin/su（已 root 的机器也不放行）
+        val gateDir = File(dshHome, "bin").apply { mkdirs() }
+        val suShim = File(gateDir, "su")
+        suShim.writeText(
+            "#!/system/bin/sh\n" +
+                "# DSH-Mini su gate: privilege escalation is disabled\n" +
+                "echo 'su: Permission denied (DSH-Mini: su is disabled)' >&2\n" +
+                "exit 1\n",
+        )
+        suShim.setExecutable(true, false)
+
         val pb = ProcessBuilder(argv).apply {
             // stdout、stderr 分流落盘：合并流在"启动即死"时会互相吞行，
             // 独立文件才能看清 node 到底说了什么（诊断定案用）
             environment().putAll(extraEnv)
             environment()["DSH_HOME"] = dshHome.absolutePath
-            environment()["PATH"] = "${bashBin.parentFile.absolutePath}:/system/bin:/system/xbin"
+            // 安卓内核没有 bwrap / Landlock，受限模式会让命令工具拒绝执行任何命令；
+            // 安全边界是安卓应用沙箱 + su 闸门（与官方安卓版一致）。
+            // 内核据此同时决定：隔离方式 = 完全访问，审批策略 = 从不询问
+            environment()["DSH_PERMISSION_MODE"] = "danger-full-access"
+            environment()["PATH"] = "${gateDir.absolutePath}:${bashBin.parentFile.absolutePath}:/system/bin:/system/xbin"
             // Termux 版 node 内置的默认 shell 路径指向 Termux 目录（本应用不可达），
             // child_process 的 shell:true 等场景会读 SHELL，指到我们的 bash
             environment()["SHELL"] = bashBin.absolutePath

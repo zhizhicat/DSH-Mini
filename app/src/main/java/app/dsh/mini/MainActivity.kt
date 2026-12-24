@@ -135,6 +135,22 @@ class MainActivity : ComponentActivity() {
     /** 设置页重新可见时自增，权限行据此重查状态（从系统设置返回后立即变成"已开启"） */
     private var permTick by mutableIntStateOf(0)
 
+    // ---- 网页里的文件选择（<input type="file">）：转交系统文件选择器 ----
+    private var fileChooserCallback: android.webkit.ValueCallback<Array<Uri>>? = null
+    private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val callback = fileChooserCallback ?: return@registerForActivityResult
+        fileChooserCallback = null
+        val data = result.data
+        val uris = when {
+            result.resultCode != RESULT_OK -> null
+            // 多选：系统把每个文件放在 clipData 里
+            data?.clipData != null -> Array(data.clipData!!.itemCount) { data.clipData!!.getItemAt(it).uri }
+            data?.data != null -> arrayOf(data.data!!)
+            else -> null
+        }
+        callback.onReceiveValue(uris)
+    }
+
     override fun onResume() {
         super.onResume()
         permTick++
@@ -1104,6 +1120,26 @@ class MainActivity : ComponentActivity() {
                         }
                         var toastCount = 0
                         webChromeClient = object : WebChromeClient() {
+                            // 网页请求选择文件（输入框的「文件」入口）：默认实现直接返回 false，
+                            // 系统选择器不会被调起，表现为"点了没反应"
+                            override fun onShowFileChooser(
+                                webView: WebView,
+                                filePathCallback: android.webkit.ValueCallback<Array<Uri>>,
+                                fileChooserParams: FileChooserParams,
+                            ): Boolean {
+                                // 上一次还没回调的先收尾，避免网页一直等
+                                fileChooserCallback?.onReceiveValue(null)
+                                fileChooserCallback = filePathCallback
+                                val intent = fileChooserParams.createIntent()
+                                    .addCategory(Intent.CATEGORY_OPENABLE)
+                                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                                runCatching { fileChooser.launch(intent) }
+                                    .onFailure {
+                                        fileChooserCallback = null
+                                        filePathCallback.onReceiveValue(null)
+                                    }
+                                return true
+                            }
                             // target="_blank" / window.open：用临时 WebView 接住首次导航
                             // 拿到目标 URL 后转系统浏览器（吃掉新窗口，不留在容器内）
                             override fun onCreateWindow(
