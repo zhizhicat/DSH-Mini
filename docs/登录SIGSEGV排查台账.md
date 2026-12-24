@@ -74,5 +74,25 @@
 - 踩坑两处：① `\uXXXX` 只认 4 位，超 BMP 码位须写 `\u{…}`（曾把 ASCII 圈进前置标记范围）；② 正则分支顺序决定回溯结果（virama 分支须排在 Extend 之前；`A|B` 接量词须加括号）
 - 同时移除运行态右上角「LOG」悬浮按钮（宝宝 21:17 要求；日志文件照常写入）
 - 沙箱无法复现原生崩溃，**真机验证是唯一闭环手段**：走浏览器登录不崩且账号正常显示 = 修复成立
+- **真机结果（21:31 宝宝实测）：v59 浏览器登录成功** → 浏览器登录崩溃闭环；「响应含 badge」一环仍待取证实验（已给宝宝可粘贴的取证任务）
 - 根治方向（未做）：重新交叉编译 node 修 ICU；验证命令 `node -e "new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment('abc')"` 不加载 shim 应退出 0
+
+## 21:34 Intl 体检（宝宝侧 dsh 内 AI 跑 tmp/intl-check.cjs，22 项各一独立子进程、不带 shim）
+
+- **崩溃 4 项，全部是 Intl.Segmenter**：grapheme / word / sentence / containing（containing 内部同样调用 segment）；其余 18 项（Collator、NumberFormat、DateTimeFormat、PluralRules、ListFormat、RelativeTimeFormat、DisplayNames、Locale、normalize、toLocaleString 等）退出码 0
+- 判断：坏点只有 Segmenter 一个类 [事实：仅此 4 项崩]；原因可能在该构建的断字/分词数据或代码路径 [推断，无原生栈不可证]
+- 结论：v59 的 JS 替代已完整覆盖崩溃面，重编 node 的收益只剩「消除一个已被等价替代的崩溃」，成本为数小时 CI 且不保证修好 → 暂不做；日后升级 node 构建时顺带用上面的验证命令复查，是最省的底层修复路径
+- 顺带观察：locale 传 zh-CN 时输出仍为英文（如 `Thursday, December 24, 2026`、`a, b, and c`、DisplayNames 返回 `CN`），说明该 node 的 ICU 只带了英文数据（编译选项所致，不是故障）[推断：基于输出，未核对编译参数]
+
+## 21:45 同类项目的 node 来源对比（宝宝要求；源码浅克隆于 /tmp/cmp）
+
+| | DSH-Mini（我们） | dsh-go（ccch1mneyyy/dsh-Go） | DSH Mobile（kelai141/dsh-mobile-apk） |
+|---|---|---|---|
+| node 来源 | 自己用 NDK 交叉编译 v24.24.0，CI 未指定 intl 选项（node 默认全量 ICU 内嵌，实测 78.3） | **不编译**：下载官方预编译 `node-v24.22.3-linux-arm64.tar.xz`（SHA256 钉死） | **不编译**：Termux 官方 apt 源的 `nodejs-lts` deb 包 |
+| 运行方式 | bionic 原生 | proot 5.1.107 + Ubuntu 24.04 base rootfs，node 是 glibc 版 | bionic 原生，Termux bootstrap 快照解压即跑 |
+| ICU | 78.3 内嵌（Segmenter 崩） | 随官方 node | 正式版 24.18.0/ICU 78；24.24.0 候选用 Termux 源 libicu 79.1 + libc++ 30（候选脚本 `scripts/source-build/android-node-candidate.json` 含各包 SHA256） |
+| 路径适配 | 无需 | 由 proot 承担 | `LD_LIBRARY_PATH` 指向自身目录 + 前缀残留自检脚本（`scripts/check-prefix-residue.sh`） |
+
+- 宝宝此前报告 dsh-go 与 DSH Mobile 均能浏览器登录成功 → 两者的 node 在同一条账号模型列表路径上未崩 [事实：宝宝实测]
+- 新增的第三条修复路径：**直接采用 Termux 官方源的 nodejs-lts 包替换自编 node**（免自编、免 proot、免数小时 CI）；代价=运行时整体替换需真机全量回归 + Termux 二进制的路径/依赖适配 [未验证]
 - 另：dsh 内 AI 的沙箱报错与 v56 无关——内核在 Linux 上要 bubblewrap/Landlock，安卓都没有，内核拒绝无沙箱执行；ripgrep 为桌面二进制跑不起来；读文件失败原因未知
