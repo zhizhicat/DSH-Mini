@@ -1,6 +1,5 @@
 package app.dsh.mini
 
-import kotlin.math.roundToInt
 import android.Manifest
 import android.app.NotificationManager
 import android.content.ComponentName
@@ -106,8 +105,8 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -535,7 +534,8 @@ class MainActivity : ComponentActivity() {
         val btnBg = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
         val btnFg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
         var page by remember { mutableIntStateOf(0) }
-        // 页面切换动画：三个页面始终都在（DSH 网页不被销毁），但不是固定长条——
+        // 页面切换动画（0.25 秒）：三个页面始终都在（DSH 网页不被销毁），但不是固定长条——
+        // 移动用 graphicsLayer 位移：页面内容只画一次，之后只移动图层，不每帧重排重画（防卡顿）
         // 每次切换只动两页：旧页滑向一侧，新页从另一侧滑入；第三页原地留在屏幕外，
         // 这样首页↔设置直接相邻切换，中间不会露出 DSH 页
         val pageDensity = LocalDensity.current
@@ -554,10 +554,10 @@ class MainActivity : ComponentActivity() {
                     for (p in 0..2) if (p != b) {
                         // 旧页滑走；被中途打断、停在屏幕内的页也按自己的序号退到该在的一侧
                         if (p == a || kotlin.math.abs(pageX[p].value) < w) {
-                            launch { pageX[p].animateTo(if (p < b) -w else w, tween(320, easing = FastOutSlowInEasing)) }
+                            launch { pageX[p].animateTo(if (p < b) -w else w, tween(250, easing = FastOutSlowInEasing)) }
                         }
                     }
-                    launch { pageX[b].animateTo(0f, tween(320, easing = FastOutSlowInEasing)) }
+                    launch { pageX[b].animateTo(0f, tween(250, easing = FastOutSlowInEasing)) }
                 }
             }
         }
@@ -579,12 +579,12 @@ class MainActivity : ComponentActivity() {
         // DSH WebView 常驻层：不随页签切换销毁重建（切走仅隐藏，回来原样恢复，
         // 避免 WebUI 每次进入都重载刷新）。层随引擎生命周期存在。
         if (uiState == UiState.Running && engineUrl != null) {
-            Box(Modifier.fillMaxSize().offset { IntOffset(pageX[1].value.roundToInt(), 0) }) { WebScreen(engineUrl!!) }
+            Box(Modifier.fillMaxSize().graphicsLayer { translationX = pageX[1].value }) { WebScreen(engineUrl!!) }
         }
         // 设置页：key(page) 让每次回到设置都从根页开始
-        Box(Modifier.fillMaxSize().offset { IntOffset(pageX[2].value.roundToInt(), 0) }) { key(page) { SettingsPage(dark) } }
+        Box(Modifier.fillMaxSize().graphicsLayer { translationX = pageX[2].value }) { key(page) { SettingsPage(dark) } }
         // 首页
-        Box(Modifier.fillMaxSize().offset { IntOffset(pageX[0].value.roundToInt(), 0) }) {
+        Box(Modifier.fillMaxSize().graphicsLayer { translationX = pageX[0].value }) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -790,7 +790,7 @@ class MainActivity : ComponentActivity() {
                 .zIndex(2f)
                 .navigationBarsPadding()
                 .padding(bottom = 12.dp)
-                .offset(x = slideX)
+                .graphicsLayer { translationX = slideX.toPx() }
                 .onSizeChanged { if (barFullW == 0 && it.width > 0) { barFullW = it.width; barH = it.height } }
                 .then(wMod)
                 .clipToBounds()
