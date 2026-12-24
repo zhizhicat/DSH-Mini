@@ -799,12 +799,17 @@ class MainActivity : ComponentActivity() {
                             }
                             override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                                 if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                                    consoleErrors.add("js: ${message.message().take(300)}")
-                                    if (toastCount < 3) {
+                                    val msg = message.message()
+                                    consoleErrors.add("js: ${msg.take(300)}")
+                                    // 上游 deepseek-account 已知 bug：平台 WAF 403 拦 GET
+                                    // （官方仓库 #11601 未修），只影响账号面板，不影响推理。
+                                    // 纯噪音不弹 toast，只留 LOG 供诊断。
+                                    val noise = msg.startsWith("[deepseek-account]") || msg.contains("account read failed")
+                                    if (!noise && toastCount < 3) {
                                         toastCount++
                                         android.widget.Toast.makeText(
                                             ctx,
-                                            "web: ${message.message().take(180)}",
+                                            "web: ${msg.take(180)}",
                                             android.widget.Toast.LENGTH_LONG,
                                         ).show()
                                     }
