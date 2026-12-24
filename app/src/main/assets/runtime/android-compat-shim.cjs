@@ -65,3 +65,66 @@ if (isAndroid) {
   syncBuiltinESMExports();
   console.error('[shim] fs.link replacement installed');
 }
+
+// ---- v68 上级目录 fsync 跳过：修复附件上传失败 ----
+// 现象（v67 真机诊断报告）：网页里选完文件后提示"上传失败，点击重试"；服务端返回
+//   failed to store file upload: Error: EACCES: permission denied, open '/data/user/0'
+// 原因：内核保存附件前（dsh-attachment-local 的 ensureDurableHome ->
+//   ensureDurableDirectory(home, parse(home).root)）会从 DSH_HOME 逐级向上，
+//   对每一级父目录执行 open(O_RDONLY) + fsync，一直走到 "/"。安卓不允许 app
+//   打开 /data/user/0 及其上级目录，第一步 open 就被拒绝，上传随之中止。
+// 修法：上级目录打不开（EACCES / EPERM）时不报错，返回一个 sync/close 都为空操作的
+//   句柄，让流程继续。代价只是沙箱外的目录项不做 fsync（那部分本就由系统负责）。
+// 仅对"位于 DSH_HOME 之上、只读打开"的情况生效，其它打开失败照常抛出。
+if (isAndroid) {
+  const fs = require('node:fs');
+  const pathMod = require('node:path');
+  const { syncBuiltinESMExports } = require('node:module');
+
+  const home = (process.env.DSH_HOME || process.cwd()).replace(/\/+$/, '');
+  let syncReported = false;
+  function noopDirHandle(p) {
+    if (!syncReported) {
+      syncReported = true;
+      console.error('[shim] open(dir) denied above DSH_HOME, fsync skipped; first path=' + p);
+    }
+    return {
+      sync: async () => {},
+      datasync: async () => {},
+      close: async () => {},
+      [Symbol.asyncDispose]: async () => {},
+    };
+  }
+  function shouldSkip(e, p, flags) {
+    if (!e || (e.code !== 'EACCES' && e.code !== 'EPERM')) return false;
+    if (!(flags === 0 || flags === 'r' || flags === fs.constants.O_RDONLY)) return false;
+    if (typeof p !== 'string' || !p.startsWith('/')) return false;
+    const abs = pathMod.resolve(p).replace(/\/+$/, '');
+    // 只放行 DSH_HOME 自身或它的上级目录
+    return home === abs || home.startsWith(abs + '/');
+  }
+
+  const realOpen = fs.promises.open;
+  fs.promises.open = async function open(p, flags, mode) {
+    try {
+      return await realOpen.call(fs.promises, p, flags, mode);
+    } catch (e) {
+      if (shouldSkip(e, p, flags)) return noopDirHandle(String(p));
+      throw e;
+    }
+  };
+  const realOpenCb = fs.open;
+  fs.open = function open(p, flags, mode, callback) {
+    // fs.open(path, flags, callback) 这种省略 mode 的写法：把参数位置理顺再转交
+    let m = mode;
+    if (typeof m === 'function') { callback = m; m = undefined; }
+    const cb = (err, fd) => {
+      if (!err) return callback(null, fd);
+      if (shouldSkip(err, p, flags)) return callback(null, noopDirHandle(String(p)));
+      callback(err);
+    };
+    return realOpenCb.call(fs, p, flags, m, cb);
+  };
+  syncBuiltinESMExports();
+  console.error('[shim] fs.open dir-fsync tolerance installed');
+}
