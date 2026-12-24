@@ -224,6 +224,10 @@ class MainActivity : ComponentActivity() {
                             val engineErr = runCatching {
                                 File(filesDir, "dsh/tmp/engine.err.log").readText()
                             }.getOrDefault("")
+                            val reports = runCatching {
+                                File(filesDir, "dsh/tmp").listFiles { f -> f.name.startsWith("report.") }
+                                    ?.sortedByDescending { it.lastModified() }?.map { it.name }
+                            }.getOrDefault(emptyList()) ?: emptyList()
                             val oom = engineLog.contains("Allocation failed - JavaScript heap out of memory")
                             val verdict = when {
                                 oom -> "堆内存耗尽"
@@ -250,6 +254,12 @@ class MainActivity : ComponentActivity() {
                                     appendLine()
                                     appendLine("【引擎 stderr（尾部）】")
                                     append(engineErr.takeLast(3000).trim())
+                                }
+                                if (reports.isNotEmpty()) {
+                                    appendLine()
+                                    appendLine()
+                                    appendLine("【诊断报告】 fatalerror 报告已生成：${reports.joinToString()}")
+                                    appendLine("（含 native 堆栈帧，把报告全文发我即可定位崩溃点）")
                                 }
                                 if (installLog.isNotEmpty()) {
                                     appendLine()

@@ -56,6 +56,9 @@ object EngineManager {
         val argv = buildList {
             add(nodeBin.absolutePath)
             addAll(nodeArgs)
+            // SIGSEGV 等致命错误时生成诊断报告（含 native 堆栈帧），落 tmp 供尸检
+            add("--report-on-fatalerror")
+            add("--report-directory=${File(dshHome, "tmp").absolutePath}")
             add(kernelBin.absolutePath)
             add("--profile")
             add("web")
@@ -185,42 +188,39 @@ object EngineManager {
                 nativeSrc.copyTo(File(d, "require_builtin.node"), overwrite = true)
             }
         }
-        val anyBinding = destDirs.any { File(pkgDir, "$it/require_builtin.node").isFile }
+        // v53 实验：登录时 SIGSEGV，头号嫌疑 = require_builtin.node native 调用
+        // （登录前从未真正执行，require 成功≠调用安全）。强制走 JS stub（语义等价
+        // 的无限制变体）做 A/B：登录不崩则钉死凶手；若仍崩，--report-on-fatalerror
+        // 的诊断报告（native 帧接档）会落 tmp 供尸检。
         val indexJs = File(pkgDir, "lib/index.js")
-        if (anyBinding) {
-            // native binding 就位：若 lib/index.js 曾被 stub 覆盖则恢复原版入口
-            if (indexJs.exists() && indexJs.readText().contains("js-stub")) {
-                indexJs.writeText(NARB_ORIGINAL_INDEX)
-            }
-            return
+        if (indexJs.exists() && !indexJs.readText().contains("js-stub")) {
+            indexJs.writeText(JS_STUB_INDEX)
         }
-
-        val stubFile = File(pkgDir, "lib/index.js")
-        if (stubFile.exists() && stubFile.readText().contains("js-stub")) return
-        val stub = """
-            "use strict";
-            // DSH-Mini Android stub: no android-arm64 prebuild published upstream.
-            // Unrestricted variant semantics per upstream README.
-            function requireBuiltin(moduleId) { return require(moduleId); }
-            function isAllowedInternalId(moduleId) { return true; }
-            function getBindingInfo() {
-              return Object.freeze({
-                mode: 'js-stub',
-                product: 'require-builtin',
-                backend: 'napi',
-                abi: 'napi-v9',
-                bindingPath: __filename,
-                bindingSource: 'js-stub'
-              });
-            }
-            exports.requireBuiltin = requireBuiltin;
-            exports.isAllowedInternalId = isAllowedInternalId;
-            exports.getBindingInfo = getBindingInfo;
-            exports.default = { requireBuiltin, isAllowedInternalId, getBindingInfo };
-        """.trimIndent()
-        stubFile.parentFile?.mkdirs()
-        stubFile.writeText(stub)
+        return
     }
+
+    /** JS stub 版 node-addon-require-builtin 入口（v53 起强制使用，native 嫌疑待排除） */
+    private val JS_STUB_INDEX = """
+        "use strict";
+        // DSH-Mini Android stub: no android-arm64 prebuild published upstream.
+        // Unrestricted variant semantics per upstream README.
+        function requireBuiltin(moduleId) { return require(moduleId); }
+        function isAllowedInternalId(moduleId) { return true; }
+        function getBindingInfo() {
+          return Object.freeze({
+            mode: 'js-stub',
+            product: 'require-builtin',
+            backend: 'napi',
+            abi: 'napi-v9',
+            bindingPath: __filename,
+            bindingSource: 'js-stub'
+          });
+        }
+        exports.requireBuiltin = requireBuiltin;
+        exports.isAllowedInternalId = isAllowedInternalId;
+        exports.getBindingInfo = getBindingInfo;
+        exports.default = { requireBuiltin, isAllowedInternalId, getBindingInfo };
+    """.trimIndent()
 
     /** node-addon-require-builtin 0.1.10 原版 lib/index.js（stub 覆盖后恢复用） */
     private val NARB_ORIGINAL_INDEX = """
