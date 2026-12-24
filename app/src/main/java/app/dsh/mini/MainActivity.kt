@@ -18,6 +18,17 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -689,35 +700,88 @@ class MainActivity : ComponentActivity() {
         }
         }
 
-        // 底部导航：胶囊容器居中，三按钮等距，左右间隔严格对称（zIndex 压过常驻 WebView 层）
-        Row(
+        // 底部导航：胶囊容器居中，四按钮等距，左右间隔严格对称（zIndex 压过常驻 WebView 层）
+        // 隐藏底栏动效分两段：① 两侧向内收拢，在中间收成圆环 ② 圆环向左滑动停靠；点圆环反向恢复
+        var barShrunk by remember { mutableStateOf(false) }
+        var barHidden by remember { mutableStateOf(false) }
+        var barFullW by remember { mutableStateOf(0) }   // 未收起时的自然宽度（px）
+        var barH by remember { mutableStateOf(0) }        // 容器高度（px），圆环直径取它
+        LaunchedEffect(barShrunk) {
+            if (barShrunk) { delay(340); barHidden = true }        // 阶段一收拢完成后 → 阶段二左移
+        }
+        LaunchedEffect(barHidden) {
+            if (!barHidden && barShrunk) { delay(360); barShrunk = false }   // 反向：滑回中间后再展开
+        }
+        val screenW = LocalConfiguration.current.screenWidthDp
+        val density = LocalDensity.current
+        val ringDp = with(density) { barH.toDp() }
+        val capsule = if (dark) Color(0xF217181B) else Color(0xF2F2F2F2)
+        val barW by animateDpAsState(
+            targetValue = if (barShrunk) ringDp else with(density) { barFullW.toDp() },
+            animationSpec = tween(if (barShrunk) 340 else 340, easing = FastOutSlowInEasing),
+            label = "barW",
+        )
+        val slideX by animateDpAsState(
+            targetValue = if (barHidden) -((screenW / 2) - 20 - (ringDp.value / 2)).dp else 0.dp,
+            animationSpec = tween(360, easing = FastOutSlowInEasing),
+            label = "slideX",
+        )
+        val barBg by animateColorAsState(if (barShrunk) bg else capsule, tween(340), label = "barBg")
+        val itemsA by animateFloatAsState(if (barShrunk) 0f else 1f, tween(180), label = "itemsA")
+        val ringA by animateFloatAsState(if (barShrunk) 1f else 0f, tween(160, delayMillis = 300), label = "ringA")
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .zIndex(2f)
                 .navigationBarsPadding()
                 .padding(bottom = 12.dp)
-                .background(if (dark) Color(0xF217181B) else Color(0xF2F2F2F2), RoundedCornerShape(999.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .offset(x = slideX)
+                .onSizeChanged { if (!barShrunk) { barFullW = it.width; barH = it.height } }
+                .let { if (barFullW > 0) it.width(barW) else it }
+                .clipToBounds()
+                .background(barBg, RoundedCornerShape(999.dp))
+                .border(1.dp, if (barShrunk) sub else Color.Transparent, RoundedCornerShape(999.dp))
+                .let { if (barShrunk) it.clickable { barHidden = false } else it },
+            contentAlignment = Alignment.Center,
         ) {
-            NavItem(0, "首页", NavIcon.Home, page == 0, dark) { p ->
-                page = p
+            Row(
+                modifier = Modifier
+                    .let { if (barFullW > 0) it.requiredWidth(with(density) { barFullW.toDp() }) else it }
+                    .alpha(itemsA)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+            NavItem(0, "首页", NavIcon.Home, page == 0 && !barShrunk, dark) { p ->
+                if (!barShrunk) page = p
             }
-            NavItem(1, "DSH", NavIcon.Term, page == 1, dark) { p ->
+            NavItem(1, "DSH", NavIcon.Term, page == 1 && !barShrunk, dark) { p ->
+                if (barShrunk) return@NavItem
                 if (uiState != UiState.Running || engineUrl == null) {
                     android.widget.Toast.makeText(ctx, "引擎未启动 · 请先在首页启动", android.widget.Toast.LENGTH_SHORT).show()
                 } else {
                     page = p
                 }
             }
-            NavItem(2, "设置", NavIcon.Tune, page == 2, dark) { p ->
-                page = p
+            NavItem(2, "设置", NavIcon.Tune, page == 2 && !barShrunk, dark) { p ->
+                if (!barShrunk) page = p
+            }
+            NavItem(3, "隐藏底栏", NavIcon.Hide, false, dark) { _ ->
+                if (!barShrunk) barShrunk = true
+            }
+            }
+            // 圆环里的图标：三条横线，收拢完成后出现
+            Canvas(Modifier.size(18.dp).alpha(ringA)) {
+                val w = size.width
+                val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(fg, Offset(0f, w * 0.2f), Offset(w, w * 0.2f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(fg, Offset(0f, w * 0.5f), Offset(w, w * 0.5f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+                drawLine(fg, Offset(0f, w * 0.8f), Offset(w, w * 0.8f), strokeWidth = stroke.width, cap = StrokeCap.Round)
             }
         }
         }
     }
 
-    private enum class NavIcon { Home, Term, Tune }
+    private enum class NavIcon { Home, Term, Tune, Hide }
 
     // ===== 设置页：极简黑白分组骨架，功能只放当前真实可用的 =====
 
@@ -1109,6 +1173,12 @@ class MainActivity : ComponentActivity() {
                             moveTo(7f * s, 9f * s); lineTo(11f * s, 12f * s); lineTo(7f * s, 15f * s)
                         }, stroke, style = Stroke(width = 2.dp.toPx()))
                         drawLine(stroke, pt(13f, 15f), pt(17f, 15f), strokeWidth = 2.dp.toPx())
+                    }
+                    NavIcon.Hide -> {
+                        // 圆角框 + 中间一横：收起底栏
+                        val rRect = RoundRect(rect = Rect(4f * s, 5.5f * s, 20f * s, 18.5f * s), cornerRadius = CornerRadius(2.5f * s, 2.5f * s))
+                        drawPath(Path().apply { addRoundRect(rRect) }, stroke, style = Stroke(width = 2.dp.toPx()))
+                        drawLine(stroke, pt(9f, 12f), pt(15f, 12f), strokeWidth = 2.dp.toPx())
                     }
                     NavIcon.Tune -> {
                         // 滑杆
