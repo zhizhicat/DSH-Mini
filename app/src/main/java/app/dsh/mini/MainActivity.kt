@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
     private var stage by mutableStateOf("")
     private var engineUrl by mutableStateOf<String?>(null)
     private var lastError by mutableStateOf<String?>(null)
+    private var showErrDialog by mutableStateOf(false)
     // 设置项：启动成功后自动进入 DSH 界面（默认开）
     private var autoEnter by mutableStateOf(true)
 
@@ -207,16 +208,37 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         if (uiState == UiState.Running || uiState == UiState.Starting) {
                             uiState = UiState.IdleReady
-                            // 一句人话结论即可，技术细节留在引擎日志里按需查看
+                            val engineLog = runCatching {
+                                File(filesDir, "dsh/tmp/engine.log").readText()
+                            }.getOrDefault("")
+                            val oom = engineLog.contains("Allocation failed - JavaScript heap out of memory")
                             val verdict = when {
-                                File(filesDir, "dsh/tmp/engine.log").runCatching {
-                                    readText().contains("Allocation failed - JavaScript heap out of memory")
-                                }.getOrDefault(false) -> "堆内存耗尽"
-                                code == 139 -> "内存耗尽或原生崩溃"
+                                oom -> "堆内存耗尽"
+                                code == 139 -> "内存耗尽或原生崩溃（SIGSEGV）"
                                 else -> null
                             }
-                            lastError = listOfNotNull("引擎已退出（code $code）", verdict)
-                                .joinToString("：")
+                            // 完整报错链路：人话结论 → 环境快照 → 引擎日志尾 → 安装日志尾
+                            val caFile = File(filesDir, "dsh/tmp/cacert.pem")
+                            val installLog = runCatching {
+                                File(filesDir, "dsh/tmp/npm-install.log").readText()
+                            }.getOrDefault("")
+                            lastError = buildString {
+                                appendLine("【结论】引擎已退出（code $code）" + (verdict?.let { "：$it" } ?: ""))
+                                appendLine()
+                                appendLine("【环境】")
+                                appendLine("内核 ${RuntimeInstaller.DSH_KERNEL_VERSION.removePrefix("@deepseek-ai/dsh@")}")
+                                appendLine("堆上限 ${oldSpace}MB（V8 argv 生效）")
+                                appendLine("CA 证书 ${if (caFile.isFile) "已生成" else "未生成"}")
+                                appendLine()
+                                appendLine("【引擎日志（尾部）】")
+                                append(engineLog.takeLast(4000).trim().ifEmpty { "(空)" })
+                                if (installLog.isNotEmpty()) {
+                                    appendLine()
+                                    appendLine()
+                                    appendLine("【安装日志（尾部）】")
+                                    append(installLog.takeLast(1500).trim())
+                                }
+                            }
                         }
                     }
                 },
@@ -398,7 +420,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // 异常时环下一句人话提示
+            // 异常时环下一句人话提示，点击看完整报错链路
             if (lastError != null && uiState != UiState.Installing && uiState != UiState.Starting) {
                 Spacer(Modifier.height(14.dp))
                 Text(
@@ -407,7 +429,10 @@ class MainActivity : ComponentActivity() {
                     fontSize = 12.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth(0.86f),
+                    modifier = Modifier
+                        .fillMaxWidth(0.86f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showErrDialog = true },
                 )
             }
 
@@ -432,6 +457,25 @@ class MainActivity : ComponentActivity() {
             ) {
                 Text(primary.first, fontSize = 15.sp)
             }
+        }
+        if (showErrDialog && lastError != null) {
+            AlertDialog(
+                onDismissRequest = { showErrDialog = false },
+                confirmButton = {
+                    Row {
+                        TextButton(onClick = { copyToClipboard(ctx, "报错链路", lastError ?: "") }) { Text("复制") }
+                        TextButton(onClick = { showErrDialog = false }) { Text("关闭") }
+                    }
+                },
+                title = { Text("报错链路") },
+                text = {
+                    Text(
+                        lastError!!,
+                        fontSize = 11.sp,
+                        modifier = Modifier.verticalScroll(rememberScrollState()).height(340.dp),
+                    )
+                },
+            )
         }
         }
         }
