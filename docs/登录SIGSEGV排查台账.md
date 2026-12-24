@@ -95,4 +95,12 @@
 
 - 宝宝此前报告 dsh-go 与 DSH Mobile 均能浏览器登录成功 → 两者的 node 在同一条账号模型列表路径上未崩 [事实：宝宝实测]
 - 新增的第三条修复路径：**直接采用 Termux 官方源的 nodejs-lts 包替换自编 node**（免自编、免 proot、免数小时 CI）；代价=运行时整体替换需真机全量回归 + Termux 二进制的路径/依赖适配 [未验证]
+
+## 21:45 bash 内建命令后自旋（宝宝转来 dsh 内 AI 的报告 upload/…_e.md）
+
+- 现象：自编 `bin/bash`（5.3.20，NDK r30 交叉编译，`tools/android/build-bash.sh`）执行任何非终止型内建命令（echo/printf/cd/: 等）后纯用户态死循环（state=R、utime 涨、stime=0），永不退出；外部命令、`exit`、`--version` 正常；`/system/bin/sh` 正常 [事实：报告复现矩阵 17 项]
+- 影响：内核把每条命令交给 PATH 里的 bash，命令串含内建即挂起 → 表现为「bash 用不了/无输出」
+- 根因：**未定位**。可疑 configure 项有 `bash_cv_dev_fd=whacky`、`bash_cv_job_control_missing=present` 等，均无证据 [假设]；沙箱无法跑 bionic 二进制，无法本地复现
+- 模式观察：bash 自旋与 node ICU 崩溃**都是我们用 NDK r30 自编的 bionic 产物**，而采用现成预编译二进制的两个同类项目均无此二问题 [事实]；是否由 NDK r30 工具链引起 [假设，未验证]
+- 方案：A 临时绕行（让内核改用 /system/bin/sh 或只在命令里用外部命令）；B 根治=换用 Termux 官方源的 bash 包（与 node 同一路线，可一并处理）；C 自修编译配置（根因未知，需多轮真机试错，不建议）
 - 另：dsh 内 AI 的沙箱报错与 v56 无关——内核在 Linux 上要 bubblewrap/Landlock，安卓都没有，内核拒绝无沙箱执行；ripgrep 为桌面二进制跑不起来；读文件失败原因未知
