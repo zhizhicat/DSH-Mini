@@ -307,11 +307,9 @@ class MainActivity : ComponentActivity() {
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(bottom = 12.dp)
-                .padding(horizontal = 16.dp)
-                .fillMaxWidth()
                 .background(if (dark) Color(0xF217181B) else Color(0xF2F2F2F2), RoundedCornerShape(999.dp))
-                .padding(vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             NavItem(0, "首页", NavIcon.Home, page == 0, dark) { p ->
                 page = p
