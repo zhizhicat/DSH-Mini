@@ -12,20 +12,40 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 
 object RuntimeInstaller {
 
+    /** 内置默认内核版本：仅在远程配置与缓存都不可用时作为兜底（正常从配置读取） */
     const val DSH_KERNEL_VERSION = "@deepseek-ai/dsh@0.3.0-rc.4"
     const val NPM_REGISTRY = "https://registry.npmmirror.com"
 
-    /** 在线运行时包标签：v0.0.2 = Termux node 24.24.0（v0.0.1 = 自编 node，Intl.Segmenter SIGSEGV）。改动即触发已安装设备升级。 */
+    /** 内置默认运行时包标签（v0.0.2 = Termux node 24.24.0），仅在配置不可用时兜底 */
     const val BUNDLE_TAG = "runtime-v0.0.2"
 
-    private const val BUNDLE_PATH =
-        "zhizhicat/DSH-Mini/releases/download/$BUNDLE_TAG/runtime-bundle-aarch64.tar.gz"
+    private const val BUNDLE_PATH_TEMPLATE =
+        "zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-aarch64.tar.gz"
 
-    // 下载源列表：直连优先，国内网络自动 fallback 到加速镜像
+    // 内置默认下载源（配置不可用时兜底）：直连优先，国内网络自动 fallback 到加速镜像
     private val BUNDLE_SOURCES = listOf(
-        "https://github.com/$BUNDLE_PATH",
-        "https://gh-proxy.com/https://github.com/$BUNDLE_PATH",
-        "https://ghproxy.net/https://github.com/$BUNDLE_PATH",
+        "https://github.com/$BUNDLE_PATH_TEMPLATE",
+        "https://gh-proxy.com/https://github.com/$BUNDLE_PATH_TEMPLATE",
+        "https://ghproxy.net/https://github.com/$BUNDLE_PATH_TEMPLATE",
+    )
+
+    /**
+     * 一次安装所用的选择（来自「下载源与版本」页）：
+     * bundleTag 决定下载哪个运行时包；dshSpec 是 npm 安装用的 "包名@版本"；
+     * bundleSources 是按优先级排好的源顺序（失败依次回退）；npmRegistry 是内核安装用的 npm 源。
+     */
+    data class Selection(
+        val bundleTag: String,
+        val nodeVersion: String,
+        val dshSpec: String,
+        val bundleSources: List<String>,
+        val npmRegistry: String,
+    )
+
+    /** 配置不可用时的内置默认选择 */
+    fun defaultSelection(): Selection = Selection(
+        BUNDLE_TAG, "24.24.0", DSH_KERNEL_VERSION,
+        BUNDLE_SOURCES.map { it.replace("{tag}", BUNDLE_TAG) }, NPM_REGISTRY,
     )
 
     /**
@@ -148,9 +168,10 @@ object RuntimeInstaller {
 
     val androidCompatShimPath: (Layout) -> File = { File(it.compatDir, "android-compat-shim.cjs") }
 
-    /** 下载运行时包（多源回退）并解压到 files/runtime/，补齐可执行权限。 */
+    /** 下载运行时包（按 [sources] 顺序依次回退）并解压到 files/runtime/，补齐可执行权限。 */
     private fun fetchAndExtractBundle(
         l: Layout,
+        sources: List<String>,
         onDownloadProgress: (Double) -> Unit,
         onExtractProgress: (Double) -> Unit,
         onStage: (String) -> Unit,
@@ -159,7 +180,7 @@ object RuntimeInstaller {
         val bundleTar = File(l.tmpDir, "runtime-bundle.tar.gz")
         var lastErr: Exception? = null
         var ok = false
-        for (src in BUNDLE_SOURCES) {
+        for (src in sources) {
             try {
                 onStage("下载运行时（${hostOf(src)}）")
                 download(src, bundleTar, onDownloadProgress)
@@ -246,24 +267,60 @@ object RuntimeInstaller {
         l.bashBin.isFile && l.nodeBin.isFile && l.npmCli.isFile && l.kernelBin.isFile
 
     /**
-     * 已安装设备的运行时包升级判定：manifest 记录的包标签落后于 APK 内置标签即为需升级
-     * （如 runtime-v0.0.1 自编 node → runtime-v0.0.2 Termux node）。只换包，不重装内核。
+     * 版本号比较（a 大返回正数，相等 0）：主版本号按数字比；带预发布后缀的低于同号正式版；
+     * 预发布按 "." 分段比（alpha < rc，编号按数字比，如 rc.10 > rc.2）。
      */
-    fun needsBundleUpgrade(l: Layout): Boolean =
+    fun compareVersions(a: String, b: String): Int {
+        fun core(v: String) = v.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        fun pre(v: String) = if ('-' in v) v.substringAfter('-') else ""
+        val ca = core(a)
+        val cb = core(b)
+        for (i in 0 until maxOf(ca.size, cb.size)) {
+            val d = ca.getOrElse(i) { 0 } - cb.getOrElse(i) { 0 }
+            if (d != 0) return d
+        }
+        val pa = pre(a)
+        val pb = pre(b)
+        if (pa.isEmpty() && pb.isEmpty()) return 0
+        if (pa.isEmpty()) return 1
+        if (pb.isEmpty()) return -1
+        val ia = pa.split('.')
+        val ib = pb.split('.')
+        for (i in 0 until minOf(ia.size, ib.size)) {
+            val x = ia[i].toIntOrNull()
+            val y = ib[i].toIntOrNull()
+            val d = if (x != null && y != null) x - y else compareValues(ia[i], ib[i])
+            if (d != 0) return d
+        }
+        return ia.size - ib.size
+    }
+
+    /**
+     * 已安装设备的运行时包升级判定：manifest 记录的包标签落后于当前选用的包标签即为需升级
+     * （如 runtime-v0.0.1 自编 node → runtime-v0.0.2 Termux node）。只换包，不重装内核。
+     * @param bundleTag 当前选用的 Node 版本对应的运行时包标签
+     */
+    fun needsBundleUpgrade(l: Layout, bundleTag: String): Boolean =
         isInstalled(l) && !(runCatching { l.manifest.readText() }.getOrDefault(""))
-            .contains("\"bundle\": \"$BUNDLE_TAG\"")
+            .contains("\"bundle\": \"$bundleTag\"")
 
     /** 只重新下载并解压运行时包（node/npm/native），内核与用户数据不动。 */
-    fun upgradeBundle(l: Layout, onProgress: (Double) -> Unit, onStage: (String) -> Unit): Result<Unit> =
+    fun upgradeBundle(l: Layout, sel: Selection, onProgress: (Double) -> Unit, onStage: (String) -> Unit): Result<Unit> =
         runCatching {
             l.tmpDir.mkdirs()
-            fetchAndExtractBundle(l, { frac -> onProgress(0.05 + frac * 0.75) },
+            fetchAndExtractBundle(l, sel.bundleSources, { frac -> onProgress(0.05 + frac * 0.75) },
                 { frac -> onProgress(0.80 + frac * 0.19) }, onStage)
             onProgress(1.0)
-            writeManifest(l)
+            // 只换包不换内核：manifest 里的内核 spec 沿用已安装的，不跟着当前选择变
+            val installedSpec = Regex("\"spec\": \"([^\"]+)\"")
+                .find(runCatching { l.manifest.readText() }.getOrDefault(""))?.groupValues?.get(1)
+            writeManifest(l, installedSpec ?: sel.dshSpec, sel.bundleTag)
         }
 
-    fun install(context: Context, l: Layout, onProgress: (Double) -> Unit, onStage: (String) -> Unit): Result<Unit> =
+    fun install(
+        context: Context, l: Layout, sel: Selection,
+        onProgress: (Double) -> Unit, onStage: (String) -> Unit,
+    ): Result<Unit> =
         runCatching {
             l.dshHome.mkdirs()
             l.workspaceDir.mkdirs()
@@ -272,18 +329,25 @@ object RuntimeInstaller {
             ensureBashRuntime(context, l)
             onProgress(0.05)
 
-            fetchAndExtractBundle(l, { frac -> onProgress(0.05 + frac * 0.40) },
+            fetchAndExtractBundle(l, sel.bundleSources, { frac -> onProgress(0.05 + frac * 0.40) },
                 { frac -> onProgress(0.45 + frac * 0.15) }, onStage)
 
-            onStage("安装 DSH 内核")
+            // 降级防护：手机上已装有更新的内核时拒绝安装旧版，必须先卸载运行时
+            val selected = sel.dshSpec.substringAfterLast('@')
+            val installedDsh = localVersions(l).dsh
+            check(installedDsh == null || compareVersions(installedDsh, selected) <= 0) {
+                "DSH $selected 比已安装的 $installedDsh 旧，降级需要先卸载运行时"
+            }
+
+            onStage("安装 DSH 内核（${RuntimeConfig.hostOf(sel.npmRegistry)}）")
             // 清空上次安装的日志，避免 append 模式累积旧错误混淆诊断
             File(l.tmpDir, "npm-install.log").delete()
             File(l.tmpDir, "npm-install.err").delete()
             val npm = ProcessBuilder(
                 l.nodeBin.absolutePath, l.npmCli.absolutePath,
                 "install", "--prefix", l.dshDir.absolutePath,
-                "--registry", NPM_REGISTRY,
-                DSH_KERNEL_VERSION,
+                "--registry", sel.npmRegistry,
+                sel.dshSpec,
                 "--no-audit", "--no-fund", "--loglevel", "error",
                 // Android 无编译器：跳过原生模块安装脚本（如 koffi 需本地编译，无 Android 预编译包）。
                 // 缺失的原生功能到运行时才暴露，不阻塞内核安装
@@ -318,7 +382,7 @@ object RuntimeInstaller {
             }
             onProgress(1.0)
 
-            writeManifest(l)
+            writeManifest(l, sel.dshSpec, sel.bundleTag)
         }
 
     private fun hostOf(url: String): String =
@@ -435,15 +499,15 @@ object RuntimeInstaller {
         if (proc.exitValue() != 0) null else proc.inputStream.bufferedReader().readText()
     }.getOrNull()
 
-    private fun writeManifest(l: Layout) {
+    private fun writeManifest(l: Layout, dshSpec: String, bundleTag: String) {
         val v = localVersions(l)
         l.manifest.writeText(
             "{\n" +
             "  \"bash\": {\"path\": \"runtime/bash/bin/bash\", \"linked\": \"dynamic\", \"source\": \"termux\", \"version\": \"" + (v.bash ?: "unknown") + "\", \"libs\": \"runtime/bash/lib\"},\n" +
             "  \"node\": {\"path\": \"runtime/node/bin/node\", \"source\": \"termux\", \"version\": \"" + (v.node ?: "unknown") + "\"},\n" +
-            "  \"bundle\": \"" + BUNDLE_TAG + "\",\n" +
+            "  \"bundle\": \"" + bundleTag + "\",\n" +
             "  \"npm\": {\"path\": \"runtime/node/lib/node_modules/npm\"},\n" +
-            "  \"dsh\": {\"profile\": \"web\", \"spec\": \"" + DSH_KERNEL_VERSION + "\", \"version\": \"" + (v.dsh ?: "unknown") + "\"}\n" +
+            "  \"dsh\": {\"profile\": \"web\", \"spec\": \"" + dshSpec + "\", \"version\": \"" + (v.dsh ?: "unknown") + "\"}\n" +
             "}\n"
         )
     }

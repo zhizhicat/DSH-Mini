@@ -93,6 +93,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -113,9 +115,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import app.dsh.mini.engine.EngineManager
 import app.dsh.mini.engine.EngineService
+import app.dsh.mini.engine.RuntimeConfig
 import app.dsh.mini.engine.RuntimeInstaller
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -139,6 +144,12 @@ class MainActivity : ComponentActivity() {
     private var showErrDialog by mutableStateOf(false)
     // 设置项：启动成功后自动进入 DSH 界面（默认开）
     private var autoEnter by mutableStateOf(true)
+    // 远程配置（版本清单与下载源）：启动先用缓存/内置，后台三路竞速拉新；origin 记录当前清单的来路（页面底部展示）
+    private var appConfig by mutableStateOf<RuntimeConfig.Config?>(null)
+    private var configOrigin by mutableStateOf("")
+    // 各下载源的最近一次测速结果（源地址 → 毫秒，null = 不通），与配置里的源一一对应
+    private var probeLatency by mutableStateOf<Map<String, Long?>>(emptyMap())
+    private var probing by mutableStateOf(false)
     // 主题：light=白色，dark=黑色，system=跟随系统深夜模式
     private var themeMode by mutableStateOf("system")
 
@@ -274,11 +285,80 @@ class MainActivity : ComponentActivity() {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         uiState = if (RuntimeInstaller.isInstalled(layout)) UiState.IdleReady else UiState.NotInstalled
+        // 版本清单：先用缓存/内置（同步、离线可用），再后台三路竞速拉新
+        loadLocalConfig()
+        refreshConfig()
         // 已安装设备的运行时包升级（如自编 node → Termux node）：只换包，内核与数据不动
-        if (RuntimeInstaller.needsBundleUpgrade(layout)) upgradeRuntime()
+        if (RuntimeInstaller.needsBundleUpgrade(layout, currentSelection().bundleTag)) upgradeRuntime()
         autoEnter = getSharedPreferences("dsh_settings", MODE_PRIVATE).getBoolean("auto_enter_dsh", true)
         themeMode = getSharedPreferences("dsh_settings", MODE_PRIVATE).getString("theme_mode", "system") ?: "system"
         setContent { Home() }
+    }
+
+    // ===== 版本清单（远程配置）与下载源 =====
+
+    private fun appVersionCode(): Int = runCatching {
+        packageManager.getPackageInfo(packageName, 0).versionCode
+    }.getOrDefault(0)
+
+    private fun loadLocalConfig() {
+        val vc = appVersionCode()
+        val cached = RuntimeConfig.cached(layout, vc)
+        appConfig = runCatching { RuntimeConfig.local(this, layout, vc) }.getOrNull()
+        configOrigin = if (cached != null) "使用上次缓存的版本清单，正在更新…" else "使用内置的默认版本清单，正在更新…"
+    }
+
+    /** 三路竞速拉远程配置：成功则写缓存并替换当前清单；失败保留缓存/内置并在来路里说明 */
+    private fun refreshConfig() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val vc = appVersionCode()
+            runCatching { RuntimeConfig.fetchRemote(vc) }
+                .onSuccess { (cfg, url) ->
+                    RuntimeConfig.saveCache(layout, cfg)
+                    appConfig = cfg
+                    configOrigin = "版本清单已从 ${RuntimeConfig.labelOf(url)} 更新"
+                }
+                .onFailure {
+                    configOrigin = if (RuntimeConfig.cached(layout, vc) != null) "版本清单更新失败，使用上次缓存的清单" else "版本清单更新失败，使用内置的默认清单"
+                }
+        }
+    }
+
+    /** 所选 Node 版本（设置里选过且清单里仍有 → 清单默认 → 清单第一项） */
+    private fun chosenNode(cfg: RuntimeConfig.Config): RuntimeConfig.NodeEntry? {
+        val p = getSharedPreferences("dsh_settings", MODE_PRIVATE)
+        return p.getString("node_version", null)?.let { cfg.nodeEntry(it) }
+            ?: cfg.nodeEntry(cfg.defaultNode) ?: cfg.node.firstOrNull()
+    }
+
+    private fun chosenDsh(cfg: RuntimeConfig.Config): RuntimeConfig.DshEntry? {
+        val p = getSharedPreferences("dsh_settings", MODE_PRIVATE)
+        return p.getString("dsh_version", null)?.let { cfg.dshEntry(it) }
+            ?: cfg.dshEntry(cfg.defaultDsh) ?: cfg.dsh.firstOrNull()
+    }
+
+    /** 用户指定的源（null 或 "auto" = 自动） */
+    private fun chosenSourceHost(prefKey: String): String? =
+        getSharedPreferences("dsh_settings", MODE_PRIVATE).getString(prefKey, null)?.takeIf { it != "auto" }
+
+    /** 当前选择汇总成安装参数：源顺序按最近一次测速排（没测过就按清单顺序） */
+    private fun currentSelection(): RuntimeInstaller.Selection {
+        val cfg = appConfig ?: return RuntimeInstaller.defaultSelection()
+        val n = chosenNode(cfg) ?: return RuntimeInstaller.defaultSelection()
+        val d = chosenDsh(cfg) ?: cfg.dsh.first()
+        val registries = RuntimeConfig.ordered(cfg.sources.npmRegistry, probeLatency, chosenSourceHost("npm_source"))
+        return RuntimeInstaller.Selection(
+            bundleTag = n.bundleTag,
+            nodeVersion = n.version,
+            dshSpec = "@deepseek-ai/dsh@${d.version}",
+            bundleSources = RuntimeConfig.ordered(cfg.bundleUrls(n.bundleTag), probeLatency, chosenSourceHost("bundle_source")),
+            npmRegistry = registries.first(),
+        )
+    }
+
+    /** 并发测速所有源（DSH-APP 同款：一字节探测），一次最多等 8 秒 */
+    private suspend fun probeAll(urls: List<String>): Map<String, Long?> = coroutineScope {
+        urls.distinct().map { url -> async(Dispatchers.IO) { url to RuntimeConfig.probe(url) } }.awaitAll().toMap()
     }
 
     private fun upgradeRuntime() {
@@ -289,6 +369,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val r = RuntimeInstaller.upgradeBundle(
                 layout,
+                currentSelection(),
                 { p -> progress = p.toFloat() },
                 { s -> stage = "升级运行时：$s" },
             )
@@ -310,8 +391,14 @@ class MainActivity : ComponentActivity() {
         stage = "准备中"
         lastError = null
         lifecycleScope.launch(Dispatchers.IO) {
+            // 安装前先并发测一次速，让"自动选择"在没进过下载源页时也按实测快慢排源
+            val cfg = appConfig
+            if (cfg != null) {
+                val n = chosenNode(cfg)
+                probeLatency = probeAll(cfg.sources.npmRegistry + (n?.let { cfg.bundleUrls(it.bundleTag) } ?: emptyList()))
+            }
             val r = RuntimeInstaller.install(
-                this@MainActivity, layout,
+                this@MainActivity, layout, currentSelection(),
                 { p -> progress = p.toFloat() },
                 { s -> stage = s },
             )
@@ -862,11 +949,19 @@ class MainActivity : ComponentActivity() {
         var showClearCredDialog by remember { mutableStateOf(false) }
         var showThemeDialog by remember { mutableStateOf(false) }
         var showLogDialog by remember { mutableStateOf(false) }
-        // 二级页面：null = 设置首页（五个入口），否则为当前分类名
+        // 二级页面：null = 设置首页（各入口），否则为当前分类名；sectionBack = 返回键要回到的上一层
         var section by remember { mutableStateOf<String?>(null) }
-        BackHandler(enabled = section != null) { section = null }
+        var sectionBack by remember { mutableStateOf<String?>(null) }
+        fun openSection(name: String, back: String? = null) {
+            sectionBack = back
+            section = name
+        }
+        BackHandler(enabled = section != null) { section = sectionBack }
         var logTitle by remember { mutableStateOf("") }
         var logBody by remember { mutableStateOf("") }
+        // 下载源与版本页：选了比已安装更旧的 DSH 版本时先确认卸载
+        var showDowngradeDialog by remember { mutableStateOf(false) }
+        var pendingDowngrade by remember { mutableStateOf<String?>(null) }
 
         // 运行时版本：从手机上实际装的二进制/文件现读（后台读取，读的过程中先显示占位）。
         // 以"是否已有可用运行时"为重新读取的触发点：在本页卸载/安装完成后立即刷新，
@@ -923,7 +1018,7 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { section = null }
+                            .clickable { section = sectionBack }
                             .padding(end = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -936,9 +1031,9 @@ class MainActivity : ComponentActivity() {
             Spacer(Modifier.height(28.dp))
 
             if (section == null) {
-                // 设置首页：五个入口，点整行进入对应分类页
+                // 设置首页：各入口，点整行进入对应分类页
                 for (name in listOf("通用", "主题", "权限", "运行时", "诊断", "关于")) {
-                    SettingRow(fg = fg, onClick = { section = name }) {
+                    SettingRow(fg = fg, onClick = { openSection(name) }) {
                         Text(name, color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
                         ArrowIcon(left = false, color = sub, size = 14)
                     }
@@ -996,11 +1091,68 @@ class MainActivity : ComponentActivity() {
                 SettingInfoRow(fg, sub, "Node 运行时", nodeVer)
                 SettingInfoRow(fg, sub, "Bash 运行时", bashVer)
                 SettingInfoRow(fg, sub, "DSH 内核", dshVer)
+                SettingRow(fg = fg, onClick = { openSection("下载源与版本", "运行时") }) {
+                    Text("下载源与版本", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    ArrowIcon(left = false, color = sub, size = 14)
+                }
                 SettingRow(fg = fg, onClick = { showReinstallDialog = true }) {
                     Text("卸载运行时", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Text("移除内核与运行时", color = sub, fontSize = 12.sp)
                 }
             }
+
+                if (section == "下载源与版本") {
+                    val cfg = appConfig
+                    if (cfg == null) {
+                        SettingGroup { SettingInfoRow(fg, sub, "版本清单", "读取失败") }
+                    } else {
+                        val nSel = chosenNode(cfg) ?: cfg.node.first()
+                        val dSel = chosenDsh(cfg) ?: cfg.dsh.first()
+                        val bundleUrls = cfg.bundleUrls(nSel.bundleTag)
+                        val npmUrls = cfg.sources.npmRegistry
+                        // 进页（或换了 Node 版本导致运行时包地址变化）即并发测速
+                        LaunchedEffect(bundleUrls, npmUrls) {
+                            probing = true
+                            probeLatency = probeAll(bundleUrls + npmUrls)
+                            probing = false
+                        }
+                        val installedDsh = if (rtReady) rtVersions?.dsh else null
+                        Text(
+                            "选择从哪里下载、要哪一版运行环境。改动在下次安装运行时生效。",
+                            color = sub, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        DownloadCard(
+                            bg = bg, fg = fg, sub = sub,
+                            title = "Node.js", subtitle = "运行时包",
+                            version = nSel.version, versions = cfg.node.map { it.version },
+                            sources = bundleUrls, prefKey = "bundle_source",
+                        ) { v -> prefs.edit().putString("node_version", v).apply() }
+                        Spacer(Modifier.height(12.dp))
+                        DownloadCard(
+                            bg = bg, fg = fg, sub = sub,
+                            title = "DSH 内核", subtitle = "共 ${cfg.dsh.size} 个可选版本",
+                            version = dSel.version, versions = cfg.dsh.map { it.version },
+                            sources = npmUrls, prefKey = "npm_source",
+                        ) { v ->
+                            // 降级防护：选了比已安装更旧的版本，先确认并卸载运行时，卸载后回首页重装
+                            if (installedDsh != null && RuntimeInstaller.compareVersions(installedDsh, v) > 0) {
+                                pendingDowngrade = v
+                                showDowngradeDialog = true
+                            } else {
+                                prefs.edit().putString("dsh_version", v).apply()
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        SettingGroup {
+                            SettingRow(fg = fg, onClick = { refreshConfig() }) {
+                                Text("立即更新版本清单", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                ArrowIcon(left = false, color = sub, size = 14)
+                            }
+                        }
+                        Text(configOrigin, color = sub, fontSize = 12.sp, modifier = Modifier.fillMaxWidth())
+                    }
+                }
 
                 if (section == "诊断") SettingGroup {
                 SettingRow(fg = fg, onClick = {
@@ -1089,6 +1241,26 @@ class MainActivity : ComponentActivity() {
                 },
             )
         }
+        if (showDowngradeDialog) {
+            AlertDialog(
+                containerColor = bg,
+                titleContentColor = fg,
+                textContentColor = fg,
+                onDismissRequest = { showDowngradeDialog = false },
+                title = { Text("降级 DSH 内核") },
+                text = { Text("${pendingDowngrade ?: ""} 比当前已安装的 ${rtVersions?.dsh ?: ""} 旧。降级前需要先卸载运行时：引擎与内核会被删除，账号、会话和附件会保留。卸载后回到首页重新安装即可。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showDowngradeDialog = false
+                        pendingDowngrade?.let { prefs.edit().putString("dsh_version", it).apply() }
+                        uninstallRuntime()
+                    }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("卸载并选用此版本") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDowngradeDialog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("取消") }
+                },
+            )
+        }
         if (showClearCredDialog) {
             AlertDialog(
                 containerColor = bg,
@@ -1157,6 +1329,140 @@ class MainActivity : ComponentActivity() {
             content = content,
         )
         Spacer(Modifier.height(18.dp))
+    }
+
+    /**
+     * 「下载源与版本」页的一张卡片：左上角名称 + 说明，右上角版本选择框（与名称那一行上下对齐），
+     * 下面一排源标签：「自动选择」+ 各源及其最近一次测速；点标签即保存为该类的源偏好。
+     */
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun DownloadCard(
+        bg: Color, fg: Color, sub: Color,
+        title: String, subtitle: String,
+        version: String, versions: List<String>,
+        sources: List<String>, prefKey: String,
+        onPickVersion: (String) -> Unit,
+    ) {
+        val cardBg = if (appIsDark()) Color(0xFF141414) else Color(0xFFF5F5F5)
+        val line = sub.copy(alpha = 0.35f)
+        val prefs = getSharedPreferences("dsh_settings", MODE_PRIVATE)
+        var showDialog by remember { mutableStateOf(false) }
+        var chosenHost by remember(prefKey) { mutableStateOf(chosenSourceHost(prefKey)) }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(cardBg, RoundedCornerShape(12.dp))
+                .padding(14.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    // 名称与右侧版本框各占同样的 20dp 高度并各自垂直居中，两行文字因此对齐
+                    Box(Modifier.height(20.dp), contentAlignment = Alignment.CenterStart) {
+                        Text(title, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(subtitle, color = sub, fontSize = 12.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .height(20.dp)
+                        .border(1.dp, line, RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { showDialog = true }
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(version, color = fg, fontSize = 12.sp, maxLines = 1)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SourceChip(fg, sub, "自动选择", null, chosenHost == null) {
+                    chosenHost = null
+                    prefs.edit().putString(prefKey, "auto").apply()
+                }
+                for (url in sources) {
+                    val host = RuntimeConfig.hostOf(url)
+                    val ms = probeLatency[url]
+                    val state = when {
+                        ms != null -> "$ms ms"
+                        probing -> "测速中…"
+                        else -> "不通"
+                    }
+                    SourceChip(fg, sub, RuntimeConfig.labelOf(url), state, chosenHost == host) {
+                        chosenHost = host
+                        prefs.edit().putString(prefKey, host).apply()
+                    }
+                }
+            }
+        }
+
+        if (showDialog) {
+            AlertDialog(
+                containerColor = bg,
+                titleContentColor = fg,
+                textContentColor = fg,
+                onDismissRequest = { showDialog = false },
+                title = { Text(title) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 360.dp)) {
+                        for (v in versions) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        onPickVersion(v)
+                                        showDialog = false
+                                    }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(
+                                    selected = v == version,
+                                    colors = RadioButtonDefaults.colors(selectedColor = fg, unselectedColor = sub),
+                                    onClick = {
+                                        onPickVersion(v)
+                                        showDialog = false
+                                    },
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(v, color = fg, fontSize = 14.sp)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showDialog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("关闭") }
+                },
+            )
+        }
+    }
+
+    /** 源标签：选中=绿底白字（与开关的绿同色），未选中=描边；右侧的 state 是延迟或测速状态 */
+    @Composable
+    private fun SourceChip(fg: Color, sub: Color, name: String, state: String?, selected: Boolean, onClick: () -> Unit) {
+        val shape = RoundedCornerShape(50)
+        val body = if (selected) Color.White else fg
+        Row(
+            modifier = Modifier
+                .clip(shape)
+                .background(if (selected) Color(0xFF34C759) else Color.Transparent, shape)
+                .then(if (selected) Modifier else Modifier.border(1.dp, sub.copy(alpha = 0.35f), shape))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(name, color = body, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            if (state != null) {
+                Spacer(Modifier.width(5.dp))
+                Text(state, color = if (selected) Color.White else sub, fontSize = 12.sp)
+            }
+        }
     }
 
     @Composable
