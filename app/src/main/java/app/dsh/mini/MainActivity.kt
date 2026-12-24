@@ -1,12 +1,15 @@
 package app.dsh.mini
 
 import android.Manifest
+import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
@@ -181,6 +184,45 @@ class MainActivity : ComponentActivity() {
         val opened = startSettings(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, appUri)) ||
             startSettings(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
         if (!opened) openAppSettings()
+    }
+
+    /** 通知：系统设置里对本应用的通知总开关（API 23+ 可读） */
+    private fun notificationsGranted(): Boolean =
+        getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+
+    private fun openNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        if (!startSettings(intent)) openAppSettings()
+    }
+
+    /** 后台运行：是否已在电池优化白名单（= 系统不限制后台） */
+    private fun batteryIgnored(): Boolean =
+        getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
+    private fun requestIgnoreBattery() {
+        val direct = startSettings(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+        )
+        if (!direct && !startSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) openAppSettings()
+    }
+
+    /**
+     * 自启动：国产系统的厂商私有开关，安卓没有统一接口——状态读不到，入口也只有厂商页面。
+     * 按常见厂商各给一个入口，都打不开就退到应用详情页。各入口是否有效取决于机型，未经真机验证。
+     */
+    private fun openAutostartSettings() {
+        fun page(pkg: String, cls: String) = Intent().setComponent(ComponentName(pkg, cls))
+        val candidates = listOf(
+            page("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+            page("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+            page("com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+            page("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
+            page("com.oplus.safecenter", "com.oplus.safecenter.startupapp.StartupAppListActivity"),
+            page("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+            page("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
+        )
+        if (candidates.none { startSettings(it) }) openAppSettings()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -719,8 +761,14 @@ class MainActivity : ComponentActivity() {
             SettingSection("权限", fg, sub) {
                 // permTick 变化（从系统设置/授权弹窗返回）时重查，状态随之刷新
                 val tick = permTick
+                val notifOn = remember(tick) { notificationsGranted() }
+                val batteryOn = remember(tick) { batteryIgnored() }
                 val storageOn = remember(tick) { storageGranted() }
                 val allFilesOn = remember(tick) { allFilesGranted() }
+                SettingPermRow(fg, sub, "通知", "允许 DSH-Mini 发送通知", notifOn) { openNotificationSettings() }
+                // 自启动是厂商私有开关，安卓读不到状态，只提供入口
+                SettingPermRow(fg, sub, "自启动", "允许应用开机或后台自动启动", null) { openAutostartSettings() }
+                SettingPermRow(fg, sub, "后台运行", "不受电池优化限制，保持引擎在后台运行", batteryOn) { requestIgnoreBattery() }
                 SettingPermRow(fg, sub, "存储", "读取照片、视频与音频", storageOn) { requestStorage() }
                 if (Build.VERSION.SDK_INT >= 30) {
                     SettingPermRow(fg, sub, "所有文件", "管理手机存储中的全部文件", allFilesOn) { openAllFilesSettings() }
@@ -847,15 +895,21 @@ class MainActivity : ComponentActivity() {
     }
 
 
+    /** granted = null 表示该开关的状态读不到（厂商私有），只显示入口文案 */
     @Composable
-    private fun SettingPermRow(fg: Color, sub: Color, label: String, desc: String, granted: Boolean, onClick: () -> Unit) {
+    private fun SettingPermRow(fg: Color, sub: Color, label: String, desc: String, granted: Boolean?, onClick: () -> Unit) {
         SettingRow(fg = fg, onClick = onClick) {
             Column(Modifier.weight(1f)) {
                 Text(label, color = fg, fontSize = 14.sp)
                 Text(desc, color = sub, fontSize = 12.sp)
             }
-            // 未开启用主色提醒去开，已开启用次要色表示无需操作
-            Text(if (granted) "已开启" else "未开启", color = if (granted) sub else fg, fontSize = 12.sp)
+            val text = when (granted) {
+                true -> "已开启"
+                false -> "未开启"
+                null -> "去设置"
+            }
+            // 未开启用主色提醒去开，已开启/仅入口用次要色
+            Text(text, color = if (granted == false) fg else sub, fontSize = 12.sp)
         }
     }
 
