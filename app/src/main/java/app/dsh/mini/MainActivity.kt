@@ -742,8 +742,17 @@ class MainActivity : ComponentActivity() {
             label = "slideX",
         )
         val barBg by animateColorAsState(if (barShrunk) bg else capsule, tween(340), label = "barBg")
-        val itemsA by animateFloatAsState(if (barShrunk) 0f else 1f, tween(180), label = "itemsA")
-        val ringA by animateFloatAsState(if (barShrunk) 1f else 0f, tween(160, delayMillis = 300), label = "ringA")
+        // 淡入淡出互相错开：收起时按钮先退、三条杠后进；展开时三条杠先退、按钮后进，二者不同屏
+        val itemsA by animateFloatAsState(
+            if (barShrunk) 0f else 1f,
+            tween(160, delayMillis = if (barShrunk) 0 else 150),
+            label = "itemsA",
+        )
+        val ringA by animateFloatAsState(
+            if (barShrunk) 1f else 0f,
+            tween(140, delayMillis = if (barShrunk) 200 else 0),
+            label = "ringA",
+        )
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1165,10 +1174,11 @@ class MainActivity : ComponentActivity() {
         val stroke = if (selected) selFg else sub
         Column(
             modifier = Modifier
+                .width(58.dp)   // 四个按钮等宽，底栏中点才落在正中
                 .clip(RoundedCornerShape(999.dp))
                 .background(if (selected) selBg else Color.Transparent)
                 .clickable { onClick(idx) }
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Canvas(Modifier.size(17.dp)) {
@@ -1213,7 +1223,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            Text(label, fontSize = 9.sp, color = if (selected) selFg else sub)
+            Text(label, fontSize = 9.sp, color = if (selected) selFg else sub, maxLines = 1, softWrap = false)
         }
     }
 
