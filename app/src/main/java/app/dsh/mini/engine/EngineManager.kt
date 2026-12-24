@@ -168,16 +168,27 @@ object EngineManager {
     private fun ensureRequireBuiltinBinding(dshHome: File) {
         val pkgDir = File(dshHome, "dsh/node_modules/node-addon-require-builtin")
         if (!pkgDir.isDirectory) return
-        val buildDir = File(pkgDir, "build/napi/napi-v9-android-arm64")
+        // v51 stderr 实证：shim 伪装 platform=linux 后，native-custom-loader 只按
+        // linux 命名搜索（node-v137-linux-arm64-musl / napi-v9-linux-arm64-musl），
+        // 不会尝试 android 命名路径。NDK 编译版内容与目录命名无关（bionic 实现），
+        // 故同文件落位 android + linux 双命名，伪装前后两套查找都能命中。
         val nativeSrc = File(dshHome, "native/napi-v9-android-arm64/require_builtin.node")
-        val nativeDst = File(buildDir, "require_builtin.node")
-        if (nativeSrc.isFile && !nativeDst.isFile) {
-            buildDir.mkdirs()
-            nativeSrc.copyTo(nativeDst, overwrite = true)
+        val destDirs = listOf(
+            "build/napi/napi-v9-android-arm64",
+            "build/napi/napi-v9-linux-arm64-musl",
+            "build/nodeabi/node-v137-linux-arm64-musl",
+        )
+        if (nativeSrc.isFile) {
+            for (rel in destDirs) {
+                val d = File(pkgDir, rel)
+                d.mkdirs()
+                nativeSrc.copyTo(File(d, "require_builtin.node"), overwrite = true)
+            }
         }
-        if (nativeDst.isFile) {
+        val anyBinding = destDirs.any { File(pkgDir, "$it/require_builtin.node").isFile }
+        val indexJs = File(pkgDir, "lib/index.js")
+        if (anyBinding) {
             // native binding 就位：若 lib/index.js 曾被 stub 覆盖则恢复原版入口
-            val indexJs = File(pkgDir, "lib/index.js")
             if (indexJs.exists() && indexJs.readText().contains("js-stub")) {
                 indexJs.writeText(NARB_ORIGINAL_INDEX)
             }
