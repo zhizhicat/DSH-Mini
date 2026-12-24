@@ -92,6 +92,24 @@ object RuntimeInstaller {
                 """.trimIndent(),
             )
         }
+
+        // 3) node-pty linux prebuild 禁用（登录 SIGSEGV 二分实验）：伪装 platform=linux
+        //    后 node-gyp-build 会选中 glibc 编译的 pty.node，bionic 加载/执行行为存疑；
+        //    改名让它优雅报错（MODULE_NOT_FOUND）而非疑似段错误。禁用后终端功能不可用，
+        //    但登录链路可继续二分归因。
+        runCatching {
+            val ptyPrebuilds = File(
+                l.dshHome,
+                "dsh/node_modules/node-pty/prebuilds/linux-arm64",
+            )
+            val disabled = File(
+                l.dshHome,
+                "dsh/node_modules/node-pty/prebuilds/linux-arm64.disabled",
+            )
+            if (ptyPrebuilds.isDirectory && !disabled.isDirectory) {
+                ptyPrebuilds.renameTo(disabled)
+            }
+        }
     }
 
     val androidCompatShimPath: (Layout) -> File = { File(it.dshHome, "compat/android-compat-shim.cjs") }
