@@ -50,6 +50,52 @@ object RuntimeInstaller {
         }
     }
 
+    /**
+     * Android 兼容注入（幂等，每次启动前调用）：
+     * 1. android-compat-shim.cjs —— --require 预加载，把 process.platform
+     *    伪装为 linux（内核 JS 平台白名单只认 linux/darwin/win32）。
+     * 2. bionic 编译的 system.node（NDK r27c，源码=内核官方 flock.c）注入到
+     *    内核 flock 加载器要找的位置 node-addon-system-linux-arm64/bin/musl/，
+     *    会话文件锁（flock）因此在安卓上真正可用。
+     */
+    fun ensureAndroidCompat(context: Context, l: Layout) {
+        // 1) platform 伪装 shim
+        val compatDir = File(l.dshHome, "compat")
+        compatDir.mkdirs()
+        val shim = File(compatDir, "android-compat-shim.cjs")
+        context.assets.open("runtime/android-compat-shim.cjs").use { input ->
+            shim.outputStream().use { input.copyTo(it) }
+        }
+
+        // 2) bionic flock addon 注入内核 node_modules
+        val pkgDir = File(
+            l.dshHome,
+            "dsh/node_modules/@deepseek-ai/node-addon-system-linux-arm64",
+        )
+        val muslDir = File(pkgDir, "bin/musl")
+        val dstNode = File(muslDir, "system.node")
+        if (!dstNode.isFile) {
+            muslDir.mkdirs()
+            context.assets.open("runtime/system-android-arm64.node").use { input ->
+                FileOutputStream(dstNode).use { input.copyTo(it) }
+            }
+            File(pkgDir, "package.json").writeText(
+                """
+                {
+                  "name": "@deepseek-ai/node-addon-system-linux-arm64",
+                  "version": "0.1.2",
+                  "description": "DSH-Mini injected: bionic (Android) build of upstream flock.c",
+                  "main": "bin/musl/system.node",
+                  "os": ["linux"],
+                  "cpu": ["arm64"]
+                }
+                """.trimIndent(),
+            )
+        }
+    }
+
+    val androidCompatShimPath: (Layout) -> File = { File(it.dshHome, "compat/android-compat-shim.cjs") }
+
     fun isInstalled(l: Layout): Boolean =
         l.bashBin.isFile && l.nodeBin.isFile && l.npmCli.isFile && l.kernelBin.isFile
 

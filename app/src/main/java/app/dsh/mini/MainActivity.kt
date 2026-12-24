@@ -192,12 +192,22 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { RuntimeInstaller.extractNativeBinding(this@MainActivity, layout) }
+            // Android 兼容注入（幂等）：platform 伪装 shim + bionic flock 插件。
+            // 失败不阻塞启动，只会在 flock 报"平台不支持"时回退原状
+            runCatching { RuntimeInstaller.ensureAndroidCompat(this@MainActivity, layout) }
+                .onFailure {
+                    android.util.Log.w("DSHMini", "android compat inject failed", it)
+                }
+            val compatShim = RuntimeInstaller.androidCompatShimPath(layout)
             val r = EngineManager.start(
                 dshHome = layout.dshHome,
                 nodeBin = layout.nodeBin,
                 bashBin = layout.bashBin,
                 extraEnv = engineEnv,
-                nodeArgs = listOf("--max-old-space-size=$oldSpace"),
+                nodeArgs = buildList {
+                    add("--max-old-space-size=$oldSpace")
+                    if (compatShim.isFile) add("--require=${compatShim.absolutePath}")
+                },
                 onReady = { url ->
                     runOnUiThread {
                         engineUrl = url
