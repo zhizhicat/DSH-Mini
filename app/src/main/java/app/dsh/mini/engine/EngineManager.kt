@@ -58,6 +58,8 @@ object EngineManager {
             "--no-open",
             "--port", port.toString(),
         ).apply {
+            // stdout+stderr 合并：引擎正常运行日志在 stdout，只收 stderr 会近乎全空
+            redirectErrorStream()
             environment()["DSH_HOME"] = dshHome.absolutePath
             environment()["PATH"] = "${bashBin.parentFile.absolutePath}:/system/bin:/system/xbin"
             // node 动态链接 NDK 的 libc++_shared.so，随 bundle 分发在 node/lib/
@@ -71,26 +73,26 @@ object EngineManager {
         }
         process = pb.start()
 
-        // stderr 落盘：引擎崩溃时供诊断（MainActivity 读尾巴显示）
+        // 全量日志落盘 tmp/engine.log：逐行写文件，同时捕获 `dsh web:` 就绪行
         val p = process!!
-        val errFile = File(dshHome, "tmp/engine.err")
+        val logFile = File(dshHome, "tmp/engine.log")
         File(dshHome, "tmp").mkdirs()
-        errFile.delete()
-        Thread {
-            runCatching { p.errorStream.copyTo(FileOutputStream(errFile)) }
-        }.start()
-
-        // stdout 行监听：捕获 `dsh web:` 就绪行
+        logFile.delete()
         Thread {
             try {
-                BufferedReader(InputStreamReader(p.inputStream)).useLines { lines ->
+                val w = java.io.BufferedWriter(java.io.FileWriter(logFile))
+                BufferedReader(java.io.InputStreamReader(p.inputStream)).useLines { lines ->
                     for (line in lines) {
+                        w.write(line)
+                        w.newLine()
+                        w.flush()
                         if (line.startsWith("dsh web: ")) {
                             readyUrl = line.removePrefix("dsh web: ").trim()
                             readyUrl?.let(onReady)
                         }
                     }
                 }
+                w.close()
             } catch (_: Exception) {
                 // 进程被杀或流关闭，静默
             }

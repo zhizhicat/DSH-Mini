@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -39,6 +40,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -56,8 +58,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -98,6 +104,8 @@ class MainActivity : ComponentActivity() {
     private var stage by mutableStateOf("")
     private var engineUrl by mutableStateOf<String?>(null)
     private var lastError by mutableStateOf<String?>(null)
+    // 设置项：启动成功后自动进入 DSH 界面（默认开）
+    private var autoEnter by mutableStateOf(true)
 
     private val layout by lazy {
         RuntimeInstaller.layout(File(filesDir, "dsh"))
@@ -114,6 +122,7 @@ class MainActivity : ComponentActivity() {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         uiState = if (RuntimeInstaller.isInstalled(layout)) UiState.IdleReady else UiState.NotInstalled
+        autoEnter = getSharedPreferences("dsh_settings", MODE_PRIVATE).getBoolean("auto_enter_dsh", true)
         setContent { Home() }
     }
 
@@ -170,7 +179,7 @@ class MainActivity : ComponentActivity() {
                         if (uiState == UiState.Running || uiState == UiState.Starting) {
                             uiState = UiState.IdleReady
                             val errTail = runCatching {
-                                File(filesDir, "dsh/tmp/engine.err").readText().trim().takeLast(500)
+                                File(filesDir, "dsh/tmp/engine.log").readText().trim().takeLast(500)
                             }.getOrDefault("")
                             lastError = "引擎已退出（code $code）" +
                                 (if (errTail.isNotEmpty()) "\n----\n$errTail" else "")
@@ -194,6 +203,18 @@ class MainActivity : ComponentActivity() {
         uiState = UiState.IdleReady
     }
 
+    /** 重装运行时：停引擎 → 回未安装态 → 后台删除运行时目录 */
+    private fun uninstallRuntime() {
+        EngineManager.stop()
+        EngineService.stop(this)
+        engineUrl = null
+        lastError = null
+        uiState = UiState.NotInstalled
+        lifecycleScope.launch(Dispatchers.IO) {
+            layout.dshHome.deleteRecursively()
+        }
+    }
+
     @Composable
     private fun Home() {
         val dark = isSystemInDarkTheme()
@@ -206,41 +227,28 @@ class MainActivity : ComponentActivity() {
         var page by remember { mutableIntStateOf(0) }
         val ctx = LocalContext.current
 
-        // 引擎启动成功自动进 DSH 页；引擎退出后从 DSH 页回落首页
-        LaunchedEffect(uiState, engineUrl) {
+        // 引擎启动成功自动进 DSH 页（受设置开关控制）；引擎退出后从 DSH 页回落首页
+        LaunchedEffect(uiState, engineUrl, autoEnter) {
             if (uiState == UiState.Running && engineUrl != null) {
-                page = 1
+                if (autoEnter) page = 1
             } else if (page == 1) {
                 page = 0
             }
         }
 
         Box(Modifier.fillMaxSize().background(bg)) {
+        // DSH WebView 常驻层：不随页签切换销毁重建（切走仅隐藏，回来原样恢复，
+        // 避免 WebUI 每次进入都重载刷新）。层随引擎生命周期存在。
+        if (uiState == UiState.Running && engineUrl != null) {
+            Box(
+                Modifier.fillMaxSize()
+                    .zIndex(if (page == 1) 1f else 0f)
+                    .alpha(if (page == 1) 1f else 0f),
+            ) { WebScreen(engineUrl!!) }
+        }
         when (page) {
-            1 -> if (uiState == UiState.Running && engineUrl != null) {
-                WebScreen(engineUrl!!)
-            }
-            2 -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(20.dp)
-                        .padding(bottom = 96.dp),
-                    verticalArrangement = Arrangement.Top
-                ) {
-                    Text("设置", color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "占位中——未来功能在这里生长：\n\n主题与外观\n引擎行为（自动重启 / 启动直达）\n运行时管理（node / dsh 版本）\n日志与诊断\n关于",
-                        color = sub,
-                        fontSize = 13.sp,
-                        lineHeight = 22.sp
-                    )
-                }
-            }
-            else -> {
+            2 -> Box(Modifier.fillMaxSize().zIndex(1f)) { SettingsPage(dark) }
+            else -> Box(Modifier.fillMaxSize().zIndex(if (page == 1) 0f else 1f)) {
         var showErrDialog by remember { mutableStateOf(false) }
         Column(
             modifier = Modifier
@@ -380,10 +388,11 @@ class MainActivity : ComponentActivity() {
         }
         }
 
-        // 底部导航：胶囊容器居中，三按钮等距，左右间隔严格对称
+        // 底部导航：胶囊容器居中，三按钮等距，左右间隔严格对称（zIndex 压过常驻 WebView 层）
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .zIndex(2f)
                 .navigationBarsPadding()
                 .padding(bottom = 12.dp)
                 .background(if (dark) Color(0xF217181B) else Color(0xF2F2F2F2), RoundedCornerShape(999.dp))
@@ -408,6 +417,171 @@ class MainActivity : ComponentActivity() {
     }
 
     private enum class NavIcon { Home, Term, Tune }
+
+    // ===== 设置页：极简黑白分组骨架，功能只放当前真实可用的 =====
+
+    @Composable
+    private fun SettingsPage(dark: Boolean) {
+        val ctx = LocalContext.current
+        val bg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
+        val fg = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
+        val sub = if (dark) Color(0xFF8A8A8A) else Color(0xFF6E6E6E)
+
+        val prefs = remember { ctx.getSharedPreferences("dsh_settings", MODE_PRIVATE) }
+        var showReinstallDialog by remember { mutableStateOf(false) }
+        var showLogDialog by remember { mutableStateOf(false) }
+        var logTitle by remember { mutableStateOf("") }
+        var logBody by remember { mutableStateOf("") }
+
+        // 运行时版本信息（读安装时写入的 manifest，未安装则显示占位）
+        val nodeVer = remember {
+            val m = runCatching { layout.manifest.readText() }.getOrDefault("")
+            Regex("\"version\":\\s*\"([^\"]+)\"").find(m)?.groupValues?.get(1)
+                ?.takeIf { m.isNotBlank() && RuntimeInstaller.isInstalled(layout) }
+                ?: "未安装"
+        }
+        val appVer = remember {
+            runCatching {
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
+            }.getOrNull() ?: "0.0.1"
+        }
+
+        fun openLog(title: String, files: List<File>) {
+            logTitle = title
+            logBody = files.joinToString("\n\n") { f ->
+                "==== ${f.name} ====\n" + runCatching {
+                    f.readText().trim().takeLast(3000).ifBlank { "(空)" }
+                }.getOrDefault("(不存在)")
+            }
+            showLogDialog = true
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(bg)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(20.dp)
+                .padding(bottom = 96.dp)
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height(10.dp))
+            // 标题：与首页一致——顶部水平居中、加粗、离顶一点间距
+            Text("设置", color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(28.dp))
+
+            SettingSection("通用", fg, sub) {
+                SettingRow(fg = fg) {
+                    Text("启动成功后自动进入 DSH 界面", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = autoEnter,
+                        onCheckedChange = {
+                            autoEnter = it
+                            prefs.edit().putBoolean("auto_enter_dsh", it).apply()
+                        },
+                        colors = SwitchDefaults.colors(checkedTrackColor = fg),
+                    )
+                }
+            }
+
+            SettingSection("运行时", fg, sub) {
+                SettingInfoRow(fg, sub, "Node 运行时", nodeVer)
+                SettingInfoRow(fg, sub, "DSH 内核", RuntimeInstaller.DSH_KERNEL_VERSION)
+                SettingRow(fg = fg, onClick = { showReinstallDialog = true }) {
+                    Text("卸载运行时", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text("移除内核与运行时", color = sub, fontSize = 12.sp)
+                }
+            }
+
+            SettingSection("诊断", fg, sub) {
+                SettingRow(fg = fg, onClick = {
+                    openLog("安装日志", listOf(
+                        File(layout.tmpDir, "npm-install.log"),
+                        File(layout.tmpDir, "npm-install.err"),
+                    ))
+                }) {
+                    Text("安装日志", color = fg, fontSize = 14.sp)
+                }
+                SettingRow(fg = fg, onClick = {
+                    openLog("引擎日志", listOf(File(layout.dshHome, "tmp/engine.log")))
+                }) {
+                    Text("引擎日志", color = fg, fontSize = 14.sp)
+                }
+            }
+
+            SettingSection("关于", fg, sub) {
+                SettingInfoRow(fg, sub, "应用版本", appVer)
+                SettingInfoRow(fg, sub, "上游", "@deepseek-ai/dsh (AGPL-3.0)")
+            }
+        }
+
+        if (showReinstallDialog) {
+            AlertDialog(
+                onDismissRequest = { showReinstallDialog = false },
+                title = { Text("卸载运行时") },
+                text = { Text("将停止引擎并删除已安装的运行时与内核。卸载后可重新安装，继续吗？") },
+                confirmButton = {
+                    TextButton(onClick = { showReinstallDialog = false; uninstallRuntime() }) { Text("卸载") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showReinstallDialog = false }) { Text("取消") }
+                },
+            )
+        }
+        if (showLogDialog) {
+            AlertDialog(
+                onDismissRequest = { showLogDialog = false },
+                confirmButton = { TextButton(onClick = { showLogDialog = false }) { Text("关闭") } },
+                title = { Text(logTitle) },
+                text = {
+                    Text(
+                        logBody,
+                        fontSize = 11.sp,
+                        modifier = Modifier.verticalScroll(rememberScrollState()).height(320.dp),
+                    )
+                },
+            )
+        }
+    }
+
+    @Composable
+    private fun SettingSection(title: String, fg: Color, sub: Color, content: @Composable ColumnScope.() -> Unit) {
+        // fillMaxWidth 锁定左对齐，避免被父级居中影响
+        Text(title, color = sub, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 6.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.Transparent, RoundedCornerShape(12.dp)),
+            content = content,
+        )
+        Spacer(Modifier.height(18.dp))
+    }
+
+    @Composable
+    private fun SettingRow(fg: Color, onClick: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
+        val cardBg = if (isSystemInDarkTheme()) Color(0xFF141414) else Color(0xFFF5F5F5)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(cardBg, RoundedCornerShape(12.dp))
+                .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+        Spacer(Modifier.height(8.dp))
+    }
+
+    @Composable
+    private fun SettingInfoRow(fg: Color, sub: Color, label: String, value: String) {
+        SettingRow(fg = fg) {
+            Text(label, color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Text(value, color = sub, fontSize = 12.sp)
+        }
+    }
+
 
     @Composable
     private fun NavItem(idx: Int, label: String, icon: NavIcon, selected: Boolean, dark: Boolean, onClick: (Int) -> Unit) {
@@ -474,8 +648,8 @@ class MainActivity : ComponentActivity() {
         var recreateKey by remember { mutableStateOf(0) }
         fun refreshLog() {
             val tail = runCatching {
-                File(layout.dshHome, "tmp/engine.err").readText().takeLast(2000)
-            }.getOrDefault("(无 stderr)")
+                File(layout.dshHome, "tmp/engine.log").readText().takeLast(2000)
+            }.getOrDefault("(无输出)")
             val jsPart = if (consoleErrors.isEmpty()) "" else "\n==== web console ====\n" + consoleErrors.takeLast(15).joinToString("\n")
             logText = (tail + jsPart).ifBlank { "(空)" }
             logText = "==== 浏览器对照地址（复制到浏览器打开，和 WebView 对照）====\n" + url + "\n\n" + logText
@@ -535,6 +709,21 @@ class MainActivity : ComponentActivity() {
                             }
                         }, "DshMini")
                         webViewClient = object : WebViewClient() {
+                            // 非 WebUI 域名的 http(s) 链接（如登录 DeepSeek 官网）跳系统浏览器
+                            override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
+                                val u = request.url
+                                val isLocal = u.host == "127.0.0.1" || u.host == "localhost"
+                                if (!isLocal && (u.scheme == "http" || u.scheme == "https")) {
+                                    runCatching {
+                                        android.content.Intent(android.content.Intent.ACTION_VIEW, u).let {
+                                            it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            ctx.startActivity(it)
+                                        }
+                                    }
+                                    return true
+                                }
+                                return false
+                            }
                             override fun onPageFinished(view: WebView, url: String) {
                                 if (url.startsWith("data:")) return  // 预热页不算
                                 // 零注入原则：不动 CSS、不动 DOM。仅读取诊断 + 坏道检测。
