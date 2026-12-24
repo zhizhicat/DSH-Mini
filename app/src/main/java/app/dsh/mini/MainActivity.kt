@@ -541,8 +541,7 @@ class MainActivity : ComponentActivity() {
         val pageDensity = LocalDensity.current
         val pageStripW = LocalConfiguration.current.screenWidthDp
         val pageWpx = with(pageDensity) { pageStripW.dp.toPx() }
-        val pageX = remember { List(3) { Animatable(it * pageWpx) } }
-        var settingsKey by remember { mutableIntStateOf(0) }                      // 设置页重置开关：变一次 = 设置页重建回根页          // 各页横向偏移（px），初始按序号排在右侧屏幕外
+        val pageX = remember { List(3) { Animatable(it * pageWpx) } }          // 各页横向偏移（px），初始按序号排在右侧屏幕外
         // 每次点击都按三个页面的「实际位置」重新安排，不依赖「上一次切到哪」的记录——
         // 快速连点时某次切换可能还没执行就被下一次点击取消，靠记录会漏掉停在半路的页面
         LaunchedEffect(page) {
@@ -564,7 +563,6 @@ class MainActivity : ComponentActivity() {
                     if (target != pos) launch { pageX[p].animateTo(target, tween(250, easing = FastOutSlowInEasing)) }
                 }
             }
-            if (page != 2) settingsKey++          // 已滑到屏幕外，此时重置看不到
         }
         val ctx = LocalContext.current
 
@@ -586,8 +584,8 @@ class MainActivity : ComponentActivity() {
         if (uiState == UiState.Running && engineUrl != null) {
             Box(Modifier.fillMaxSize().graphicsLayer { translationX = pageX[1].value }) { WebScreen(engineUrl!!) }
         }
-        // 设置页：离开设置的滑动结束后才重置回根页（settingsKey），避免滑动前先闪回根页的那一帧
-        Box(Modifier.fillMaxSize().graphicsLayer { translationX = pageX[2].value }) { key(settingsKey) { SettingsPage(dark) } }
+        // 设置页：整页常驻不重建，子页位置原样保留（与首页、DSH 页行为一致）
+        Box(Modifier.fillMaxSize().graphicsLayer { translationX = pageX[2].value }) { SettingsPage(dark) }
         // 首页
         Box(Modifier.fillMaxSize().graphicsLayer { translationX = pageX[0].value }) {
         Column(
