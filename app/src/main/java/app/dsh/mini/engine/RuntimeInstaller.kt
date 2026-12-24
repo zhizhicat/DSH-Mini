@@ -17,7 +17,6 @@ object RuntimeInstaller {
 
     /** 在线运行时包标签：v0.0.2 = Termux node 24.24.0（v0.0.1 = 自编 node，Intl.Segmenter SIGSEGV）。改动即触发已安装设备升级。 */
     const val BUNDLE_TAG = "runtime-v0.0.2"
-    const val NODE_VERSION = "24.24.0"
 
     private const val BUNDLE_PATH =
         "zhizhicat/DSH-Mini/releases/download/$BUNDLE_TAG/runtime-bundle-aarch64.tar.gz"
@@ -45,7 +44,6 @@ object RuntimeInstaller {
      * bash 运行时标识：APK 内 bash 及其库变化时自动重新释放。
      * 与 collect-termux-bash.py 产出的 bash-source.json 对应，改动 BASH_RUNTIME_STAMP 即触发升级。
      */
-    const val BASH_VERSION = "5.3.20"
     private const val BASH_RUNTIME_STAMP = "termux-bash-5.3.20-a09255a9f2e4"
 
     fun layout(dshHome: File) = Layout(dshHome)
@@ -355,14 +353,46 @@ object RuntimeInstaller {
         }
     }
 
+    /** 运行时各组件的实际版本（从手机上的二进制/文件现读，不依赖安装时写死的常量） */
+    data class LocalVersions(val node: String?, val bash: String?, val dsh: String?)
+
+    /**
+     * 现读本地实际版本，供设置页展示与 manifest 记录。任何一项读不到返回 null（调用方决定占位文案）。
+     * node/bash 用二进制自报（版本号以实际文件为准，换任意版本都读得对）；
+     * dsh 读已安装包的 package.json（与安装时指定的 spec 解耦，装了什么显示什么）。
+     */
+    fun localVersions(l: Layout): LocalVersions {
+        val node = runBinary(l, l.nodeBin.absolutePath, "-p", "process.versions.node", timeoutSec = 15)?.trim()
+        val bash = runBinary(l, l.bashBin.absolutePath, "--version")
+            ?.lineSequence()?.firstOrNull()
+            ?.let { Regex("(\\d+\\.\\d+\\.\\d+)").find(it)?.groupValues?.get(1) }
+        val pkg = File(l.dshHome, "dsh/node_modules/@deepseek-ai/dsh/package.json")
+        val dsh = runCatching {
+            Regex("\"version\"\\s*:\\s*\"([^\"]+)\"").find(pkg.readText())?.groupValues?.get(1)
+        }.getOrNull()
+        return LocalVersions(node, bash, dsh)
+    }
+
+    private fun runBinary(l: Layout, vararg argv: String, timeoutSec: Long = 10): String? = runCatching {
+        val proc = ProcessBuilder(*argv).apply {
+            environment()["LD_LIBRARY_PATH"] = ldLibraryPath(l)
+        }.start()
+        if (!proc.waitFor(timeoutSec, java.util.concurrent.TimeUnit.SECONDS)) {
+            proc.destroyForcibly()
+            return null
+        }
+        if (proc.exitValue() != 0) null else proc.inputStream.bufferedReader().readText()
+    }.getOrNull()
+
     private fun writeManifest(l: Layout) {
+        val v = localVersions(l)
         l.manifest.writeText(
             "{\n" +
-            "  \"bash\": {\"path\": \"bin/bash\", \"linked\": \"dynamic\", \"source\": \"termux\", \"version\": \"" + BASH_VERSION + "\", \"libs\": \"lib\"},\n" +
-            "  \"node\": {\"version\": \"" + NODE_VERSION + "\", \"path\": \"node/bin/node\", \"source\": \"termux\"},\n" +
+            "  \"bash\": {\"path\": \"bin/bash\", \"linked\": \"dynamic\", \"source\": \"termux\", \"version\": \"" + (v.bash ?: "unknown") + "\", \"libs\": \"lib\"},\n" +
+            "  \"node\": {\"path\": \"node/bin/node\", \"source\": \"termux\", \"version\": \"" + (v.node ?: "unknown") + "\"},\n" +
             "  \"bundle\": \"" + BUNDLE_TAG + "\",\n" +
             "  \"npm\": {\"path\": \"node/lib/node_modules/npm\"},\n" +
-            "  \"dsh\": {\"version\": \"" + DSH_KERNEL_VERSION + "\", \"profile\": \"web\"}\n" +
+            "  \"dsh\": {\"profile\": \"web\", \"spec\": \"" + DSH_KERNEL_VERSION + "\", \"version\": \"" + (v.dsh ?: "unknown") + "\"}\n" +
             "}\n"
         )
     }

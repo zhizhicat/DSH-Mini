@@ -142,3 +142,10 @@
 - **未验证（需真机）**：浏览器跳转登录成功后引擎不再 SIGSEGV（走原生 Intl.Segmenter）；登录后模型列表带 badge 的条目显示正常
 - 回退：装回 v61 APK 即恢复替代
 - 23:12 真机验证通过：宝宝反馈「这回也没有崩溃，正常登陆」[事实：宝宝口头] → v62 关闭此项；自编 node 的 Intl.Segmenter SIGSEGV（2026-12-24 首现）经「换 Termux node + 撤除 JS 替代」解决
+
+## 23:17 v63：设置页运行时版本改为现读本地实际版本
+
+- 问题（宝宝截图）：「Node 运行时」显示 5.3.20（实为 bash 版本）——设置页用 `"version"` 正则取 manifest 第一个命中，v60 起 manifest 里 bash 排在 node 前；「DSH 内核」显示的是安装 spec 常量而非已装版本 [事实：代码]
+- 改法：`RuntimeInstaller.localVersions()` 现读——node=`node -p process.versions.node`、bash=`bash --version` 首行取 x.y.z（均带超时与 LD_LIBRARY_PATH）、dsh 读 `dsh/node_modules/@deepseek-ai/dsh/package.json` 的 version；设置页后台读取（读取中/读取失败/未安装三种占位）并新增「Bash 运行时」一行；manifest 的 version 字段改记现读值、dsh 另记 `spec`；删除 `BASH_VERSION`/`NODE_VERSION` 常量
+- 设计意图（宝宝要求）：为将来自由选择 node/DSH 运行时版本做准备——显示值只取决于手机上的实际文件
+- **未验证（需真机）**：设置页三项显示应为 Node 24.24.0 / Bash 5.3.20 / DSH 内核 0.3.0-rc.4

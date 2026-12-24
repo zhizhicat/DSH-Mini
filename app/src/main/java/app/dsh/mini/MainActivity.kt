@@ -585,13 +585,19 @@ class MainActivity : ComponentActivity() {
         var logTitle by remember { mutableStateOf("") }
         var logBody by remember { mutableStateOf("") }
 
-        // 运行时版本信息（读安装时写入的 manifest，未安装则显示占位）
-        val nodeVer = remember {
-            val m = runCatching { layout.manifest.readText() }.getOrDefault("")
-            Regex("\"version\":\\s*\"([^\"]+)\"").find(m)?.groupValues?.get(1)
-                ?.takeIf { m.isNotBlank() && RuntimeInstaller.isInstalled(layout) }
-                ?: "未安装"
+        // 运行时版本：从手机上实际装的二进制/文件现读（后台读取，读的过程中先显示占位）
+        val rtInstalled = RuntimeInstaller.isInstalled(layout)
+        var rtVersions by remember { mutableStateOf<RuntimeInstaller.LocalVersions?>(null) }
+        LaunchedEffect(Unit) {
+            rtVersions = withContext(Dispatchers.IO) {
+                if (rtInstalled) RuntimeInstaller.localVersions(layout)
+                else RuntimeInstaller.LocalVersions(null, null, null)
+            }
         }
+        fun shown(v: String?, fail: String) = v ?: if (rtVersions == null) "读取中…" else fail
+        val nodeVer = shown(rtVersions?.node, if (rtInstalled) "读取失败" else "未安装")
+        val bashVer = shown(rtVersions?.bash, if (rtInstalled) "读取失败" else "未安装")
+        val dshVer = shown(rtVersions?.dsh, if (rtInstalled) "读取失败" else "未安装")
         val appVer = remember {
             runCatching {
                 ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
@@ -640,7 +646,8 @@ class MainActivity : ComponentActivity() {
 
             SettingSection("运行时", fg, sub) {
                 SettingInfoRow(fg, sub, "Node 运行时", nodeVer)
-                SettingInfoRow(fg, sub, "DSH 内核", RuntimeInstaller.DSH_KERNEL_VERSION)
+                SettingInfoRow(fg, sub, "Bash 运行时", bashVer)
+                SettingInfoRow(fg, sub, "DSH 内核", dshVer)
                 SettingRow(fg = fg, onClick = { showReinstallDialog = true }) {
                     Text("卸载运行时", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Text("移除内核与运行时", color = sub, fontSize = 12.sp)
