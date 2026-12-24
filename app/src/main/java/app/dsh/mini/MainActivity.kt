@@ -150,6 +150,9 @@ class MainActivity : ComponentActivity() {
     // 各下载源的最近一次测速结果（源地址 → 毫秒，null = 不通），与配置里的源一一对应
     private var probeLatency by mutableStateOf<Map<String, Long?>>(emptyMap())
     private var probing by mutableStateOf(false)
+    // 「下载源与版本」页选中的版本（内存态，选中即刷新；持久值在 SharedPreferences，启动时读入）
+    private var pickedNode by mutableStateOf<String?>(null)
+    private var pickedDsh by mutableStateOf<String?>(null)
     // 主题：light=白色，dark=黑色，system=跟随系统深夜模式
     private var themeMode by mutableStateOf("system")
 
@@ -287,6 +290,9 @@ class MainActivity : ComponentActivity() {
         uiState = if (RuntimeInstaller.isInstalled(layout)) UiState.IdleReady else UiState.NotInstalled
         // 版本清单：先用缓存/内置（同步、离线可用），再后台三路竞速拉新
         loadLocalConfig()
+        val settingsPrefs = getSharedPreferences("dsh_settings", MODE_PRIVATE)
+        pickedNode = settingsPrefs.getString("node_version", null)
+        pickedDsh = settingsPrefs.getString("dsh_version", null)
         refreshConfig()
         // 已安装设备的运行时包升级（如自编 node → Termux node）：只换包，内核与数据不动
         if (RuntimeInstaller.needsBundleUpgrade(layout, currentSelection().bundleTag)) upgradeRuntime()
@@ -325,16 +331,23 @@ class MainActivity : ComponentActivity() {
     }
 
     /** 所选 Node 版本（设置里选过且清单里仍有 → 清单默认 → 清单第一项） */
-    private fun chosenNode(cfg: RuntimeConfig.Config): RuntimeConfig.NodeEntry? {
-        val p = getSharedPreferences("dsh_settings", MODE_PRIVATE)
-        return p.getString("node_version", null)?.let { cfg.nodeEntry(it) }
+    private fun chosenNode(cfg: RuntimeConfig.Config): RuntimeConfig.NodeEntry? =
+        pickedNode?.let { cfg.nodeEntry(it) }
             ?: cfg.nodeEntry(cfg.defaultNode) ?: cfg.node.firstOrNull()
+
+    private fun chosenDsh(cfg: RuntimeConfig.Config): RuntimeConfig.DshEntry? =
+        pickedDsh?.let { cfg.dshEntry(it) }
+            ?: cfg.dshEntry(cfg.defaultDsh) ?: cfg.dsh.firstOrNull()
+
+    /** 保存所选版本：先写内存态让页面立刻刷新，再落盘 */
+    private fun pickNode(version: String) {
+        pickedNode = version
+        getSharedPreferences("dsh_settings", MODE_PRIVATE).edit().putString("node_version", version).apply()
     }
 
-    private fun chosenDsh(cfg: RuntimeConfig.Config): RuntimeConfig.DshEntry? {
-        val p = getSharedPreferences("dsh_settings", MODE_PRIVATE)
-        return p.getString("dsh_version", null)?.let { cfg.dshEntry(it) }
-            ?: cfg.dshEntry(cfg.defaultDsh) ?: cfg.dsh.firstOrNull()
+    private fun pickDsh(version: String) {
+        pickedDsh = version
+        getSharedPreferences("dsh_settings", MODE_PRIVATE).edit().putString("dsh_version", version).apply()
     }
 
     /** 用户指定的源（null 或 "auto" = 自动） */
@@ -1127,7 +1140,7 @@ class MainActivity : ComponentActivity() {
                             title = "Node.js", subtitle = "运行时包",
                             version = nSel.version, versions = cfg.node.map { it.version },
                             sources = bundleUrls, prefKey = "bundle_source",
-                        ) { v -> prefs.edit().putString("node_version", v).apply() }
+                        ) { v -> pickNode(v) }
                         Spacer(Modifier.height(12.dp))
                         DownloadCard(
                             bg = bg, fg = fg, sub = sub,
@@ -1140,7 +1153,7 @@ class MainActivity : ComponentActivity() {
                                 pendingDowngrade = v
                                 showDowngradeDialog = true
                             } else {
-                                prefs.edit().putString("dsh_version", v).apply()
+                                pickDsh(v)
                             }
                         }
                         Spacer(Modifier.height(12.dp))
@@ -1252,7 +1265,7 @@ class MainActivity : ComponentActivity() {
                 confirmButton = {
                     TextButton(onClick = {
                         showDowngradeDialog = false
-                        pendingDowngrade?.let { prefs.edit().putString("dsh_version", it).apply() }
+                        pendingDowngrade?.let { pickDsh(it) }
                         uninstallRuntime()
                     }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("卸载并选用此版本") }
                 },
