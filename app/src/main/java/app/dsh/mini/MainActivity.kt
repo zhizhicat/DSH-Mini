@@ -741,13 +741,13 @@ class MainActivity : ComponentActivity() {
             if (barShrunk) return
             barShrunk = true
             barJob?.cancel()
-            barJob = barScope.launch { delay(340); barHidden = true }          // 阶段一收拢完成 → 阶段二左移
+            barJob = barScope.launch { delay(250); barHidden = true }          // 阶段一收拢完成 → 阶段二左移
         }
         fun showBar() {
             if (!barShrunk) return
             barJob?.cancel()
             barHidden = false                                                    // 先滑回中间
-            barJob = barScope.launch { delay(360); barShrunk = false }          // 再展开
+            barJob = barScope.launch { delay(250); barShrunk = false }          // 再展开
         }
         // 进入 DSH 页自动收起底栏（网页铺满）；离开 DSH 页自动展开
         LaunchedEffect(page) {
@@ -762,26 +762,26 @@ class MainActivity : ComponentActivity() {
         val wMod = if (barFullW > 0) {
             val barW by animateDpAsState(
                 targetValue = if (barShrunk) ringDp else with(density) { barFullW.toDp() },
-                animationSpec = tween(340, easing = FastOutSlowInEasing),
+                animationSpec = tween(250, easing = FastOutSlowInEasing),
                 label = "barW",
             )
             Modifier.width(barW)
         } else Modifier
         val slideX by animateDpAsState(
             targetValue = if (barHidden) ((screenW / 2) - 20 - (ringDp.value / 2)).dp else 0.dp,   // 收起后停在右下角
-            animationSpec = tween(360, easing = FastOutSlowInEasing),
+            animationSpec = tween(250, easing = FastOutSlowInEasing),
             label = "slideX",
         )
-        val barBg by animateColorAsState(if (barShrunk) bg else capsule, tween(340), label = "barBg")
+        val barBg by animateColorAsState(if (barShrunk) bg else capsule, tween(250), label = "barBg")
         // 淡入淡出互相错开：收起时按钮先退、三条杠后进；展开时三条杠先退、按钮后进，二者不同屏
         val itemsA by animateFloatAsState(
             if (barShrunk) 0f else 1f,
-            tween(160, delayMillis = if (barShrunk) 0 else 150),
+            tween(120, delayMillis = if (barShrunk) 0 else 110),
             label = "itemsA",
         )
         val ringA by animateFloatAsState(
             if (barShrunk) 1f else 0f,
-            tween(140, delayMillis = if (barShrunk) 200 else 0),
+            tween(100, delayMillis = if (barShrunk) 150 else 0),
             label = "ringA",
         )
         Box(
