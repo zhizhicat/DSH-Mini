@@ -12,9 +12,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 
 object RuntimeInstaller {
 
-    // v44 降级：rc.4 在安卓上凭据存在时启动即 SIGSEGV（原生层 bug，上游未修）；
-    // rc.2 为 dsh-Go 手机端捆绑版本，安卓实测稳定，故对齐
-    const val DSH_KERNEL_VERSION = "@deepseek-ai/dsh@0.3.0-rc.2"
+    const val DSH_KERNEL_VERSION = "@deepseek-ai/dsh@0.3.0-rc.4"
     const val NPM_REGISTRY = "https://registry.npmmirror.com"
     private const val BUNDLE_PATH =
         "zhizhicat/DSH-Mini/releases/download/runtime-v0.0.1/runtime-bundle-aarch64.tar.gz"

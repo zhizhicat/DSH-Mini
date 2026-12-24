@@ -62,6 +62,9 @@ object EngineManager {
             "--no-open",
             "--port", port.toString(),
         ).apply {
+            // cwd 落到 dshHome：fatal diagnostic report（--report-on-fatalerror）等
+            // 产物落在已知位置，方便取证
+            directory(dshHome)
             // stdout+stderr 合并：引擎正常运行日志在 stdout，只收 stderr 会近乎全空
             redirectErrorStream()
             environment().putAll(extraEnv)

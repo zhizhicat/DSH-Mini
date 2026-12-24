@@ -196,7 +196,11 @@ class MainActivity : ComponentActivity() {
                 nodeBin = layout.nodeBin,
                 bashBin = layout.bashBin,
                 extraEnv = engineEnv,
-                nodeArgs = listOf("--max-old-space-size=$oldSpace"),
+                nodeArgs = listOf(
+                    "--max-old-space-size=$oldSpace",
+                    // 崩溃取证：段错误时自动落盘诊断报告到 dshHome/report.*.json
+                    "--report-on-fatalerror",
+                ),
                 onReady = { url ->
                     runOnUiThread {
                         engineUrl = url
