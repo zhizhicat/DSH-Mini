@@ -7,10 +7,22 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- 存储与文件：仅声明，不在启动时申请；由设置页「权限」逐项开启。
+         targetSdk 锁 28：Android 12 及以下走 READ_EXTERNAL_STORAGE，
+         Android 13+ 走 READ_MEDIA_*（照片视频 / 音频分开授权）；
+         Android 11+ 的「所有文件」是独立开关（Environment.isExternalStorageManager） -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
     <application
         android:label="@string/app_name"
         android:theme="@style/Theme.DshMini"
         android:supportsRtl="true"
+        android:requestLegacyExternalStorage="true"
         android:usesCleartextTraffic="true">
 
         <activity

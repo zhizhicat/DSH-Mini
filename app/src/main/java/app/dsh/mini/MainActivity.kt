@@ -1,8 +1,13 @@
 package app.dsh.mini
 
 import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -10,6 +15,7 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -114,6 +120,68 @@ class MainActivity : ComponentActivity() {
 
     private val notifPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    // ---- 设置页「权限」：存储 / 所有文件（仅用户点按时申请，启动时不弹） ----
+    private val storagePermission =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            // 被拒且系统不再弹窗（"拒绝且不再询问"）时，改去应用详情页让用户手动开
+            val denied = result.filterValues { !it }.keys
+            if (denied.isNotEmpty() && denied.none { shouldShowRequestPermissionRationale(it) }) openAppSettings()
+        }
+
+    /** 设置页重新可见时自增，权限行据此重查状态（从系统设置返回后立即变成"已开启"） */
+    private var permTick by mutableIntStateOf(0)
+
+    override fun onResume() {
+        super.onResume()
+        permTick++
+    }
+
+    private fun hasPermission(p: String) =
+        ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+
+    /** 存储：Android 13+ 照片视频与音频都要给；更早系统看 READ_EXTERNAL_STORAGE */
+    private fun storageGranted(): Boolean =
+        if (Build.VERSION.SDK_INT >= 33) {
+            hasPermission(Manifest.permission.READ_MEDIA_IMAGES) &&
+                hasPermission(Manifest.permission.READ_MEDIA_VIDEO) &&
+                hasPermission(Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+            hasPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+
+    /** 所有文件：Android 11+ 的独立开关，不走普通授权弹窗 */
+    private fun allFilesGranted(): Boolean =
+        Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
+
+    private fun startSettings(intent: Intent): Boolean =
+        runCatching { startActivity(intent); true }.getOrDefault(false)
+
+    private fun openAppSettings() {
+        startSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    }
+
+    /** 存储权限：先走系统授权弹窗（一次点按即可）；已开启时点按进入应用详情页便于查看或关闭 */
+    private fun requestStorage() {
+        val wanted = if (Build.VERSION.SDK_INT >= 33) {
+            arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        val missing = wanted.filter { !hasPermission(it) }
+        if (missing.isEmpty()) {
+            openAppSettings()
+            return
+        }
+        storagePermission.launch(missing.toTypedArray())
+    }
+
+    private fun openAllFilesSettings() {
+        val appUri = Uri.parse("package:$packageName")
+        val opened = startSettings(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, appUri)) ||
+            startSettings(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        if (!opened) openAppSettings()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -648,6 +716,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            SettingSection("权限", fg, sub) {
+                // permTick 变化（从系统设置/授权弹窗返回）时重查，状态随之刷新
+                val tick = permTick
+                val storageOn = remember(tick) { storageGranted() }
+                val allFilesOn = remember(tick) { allFilesGranted() }
+                SettingPermRow(fg, sub, "存储", "读取照片、视频与音频", storageOn) { requestStorage() }
+                if (Build.VERSION.SDK_INT >= 30) {
+                    SettingPermRow(fg, sub, "所有文件", "管理手机存储中的全部文件", allFilesOn) { openAllFilesSettings() }
+                }
+            }
+
             SettingSection("运行时", fg, sub) {
                 SettingInfoRow(fg, sub, "Node 运行时", nodeVer)
                 SettingInfoRow(fg, sub, "Bash 运行时", bashVer)
@@ -767,6 +846,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+
+    @Composable
+    private fun SettingPermRow(fg: Color, sub: Color, label: String, desc: String, granted: Boolean, onClick: () -> Unit) {
+        SettingRow(fg = fg, onClick = onClick) {
+            Column(Modifier.weight(1f)) {
+                Text(label, color = fg, fontSize = 14.sp)
+                Text(desc, color = sub, fontSize = 12.sp)
+            }
+            // 未开启用主色提醒去开，已开启用次要色表示无需操作
+            Text(if (granted) "已开启" else "未开启", color = if (granted) sub else fg, fontSize = 12.sp)
+        }
+    }
 
     @Composable
     private fun NavItem(idx: Int, label: String, icon: NavIcon, selected: Boolean, dark: Boolean, onClick: (Int) -> Unit) {
