@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -706,11 +707,20 @@ class MainActivity : ComponentActivity() {
         var barHidden by remember { mutableStateOf(false) }
         var barFullW by remember { mutableStateOf(0) }   // 未收起时的自然宽度（px）
         var barH by remember { mutableStateOf(0) }        // 容器高度（px），圆环直径取它
-        LaunchedEffect(barShrunk) {
-            if (barShrunk) { delay(340); barHidden = true }        // 阶段一收拢完成后 → 阶段二左移
+        // 两段动效用可取消的任务接力：动画中途点击不会被旧的延时覆盖掉
+        val barScope = rememberCoroutineScope()
+        var barJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+        fun hideBar() {
+            if (barShrunk) return
+            barShrunk = true
+            barJob?.cancel()
+            barJob = barScope.launch { delay(340); barHidden = true }          // 阶段一收拢完成 → 阶段二左移
         }
-        LaunchedEffect(barHidden) {
-            if (!barHidden && barShrunk) { delay(360); barShrunk = false }   // 反向：滑回中间后再展开
+        fun showBar() {
+            if (!barShrunk) return
+            barJob?.cancel()
+            barHidden = false                                                    // 先滑回中间
+            barJob = barScope.launch { delay(360); barShrunk = false }          // 再展开
         }
         val screenW = LocalConfiguration.current.screenWidthDp
         val density = LocalDensity.current
@@ -745,8 +755,7 @@ class MainActivity : ComponentActivity() {
                 .then(wMod)
                 .clipToBounds()
                 .background(barBg, RoundedCornerShape(999.dp))
-                .border(1.dp, if (barShrunk) sub else Color.Transparent, RoundedCornerShape(999.dp))
-                .let { if (barShrunk) it.clickable { barHidden = false } else it },
+                .border(1.dp, if (barShrunk) sub else Color.Transparent, RoundedCornerShape(999.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Row(
@@ -771,8 +780,16 @@ class MainActivity : ComponentActivity() {
                 if (!barShrunk) page = p
             }
             NavItem(3, "隐藏底栏", NavIcon.Hide, false, dark) { _ ->
-                if (!barShrunk) barShrunk = true
+                hideBar()
             }
+            }
+            // 收起后原按钮仍留在原位会抢点击（透明≠不可点），盖一层全尺寸点击层把点击交给圆环
+            if (barShrunk) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clickable { showBar() },
+                )
             }
             // 圆环里的图标：三条横线，收拢完成后出现
             Canvas(Modifier.size(18.dp).alpha(ringA)) {
