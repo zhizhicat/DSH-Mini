@@ -14,8 +14,13 @@ object RuntimeInstaller {
 
     const val DSH_KERNEL_VERSION = "@deepseek-ai/dsh@0.3.0-rc.4"
     const val NPM_REGISTRY = "https://registry.npmmirror.com"
+
+    /** 在线运行时包标签：v0.0.2 = Termux node 24.24.0（v0.0.1 = 自编 node，Intl.Segmenter SIGSEGV）。改动即触发已安装设备升级。 */
+    const val BUNDLE_TAG = "runtime-v0.0.2"
+    const val NODE_VERSION = "24.24.0"
+
     private const val BUNDLE_PATH =
-        "zhizhicat/DSH-Mini/releases/download/runtime-v0.0.1/runtime-bundle-aarch64.tar.gz"
+        "zhizhicat/DSH-Mini/releases/download/$BUNDLE_TAG/runtime-bundle-aarch64.tar.gz"
 
     // 下载源列表：直连优先，国内网络自动 fallback 到加速镜像
     private val BUNDLE_SOURCES = listOf(
@@ -123,6 +128,43 @@ object RuntimeInstaller {
 
     val androidCompatShimPath: (Layout) -> File = { File(it.dshHome, "compat/android-compat-shim.cjs") }
 
+    /** 下载运行时包（多源回退）并解压到 <dsh>/，补齐可执行权限。 */
+    private fun fetchAndExtractBundle(
+        l: Layout,
+        onDownloadProgress: (Double) -> Unit,
+        onExtractProgress: (Double) -> Unit,
+        onStage: (String) -> Unit,
+    ) {
+        onStage("下载运行时")
+        val bundleTar = File(l.tmpDir, "runtime-bundle.tar.gz")
+        var lastErr: Exception? = null
+        var ok = false
+        for (src in BUNDLE_SOURCES) {
+            try {
+                onStage("下载运行时（${hostOf(src)}）")
+                download(src, bundleTar, onDownloadProgress)
+                ok = true
+                break
+            } catch (e: Exception) {
+                lastErr = e
+                bundleTar.delete()
+            }
+        }
+        if (!ok) throw (lastErr ?: IllegalStateException("all download sources failed"))
+
+        onStage("解压运行时")
+        extractTarGz(bundleTar, l.dshHome,
+            onExtractProgress,
+            { count -> onStage("解压运行时（$count 个文件）") })
+        bundleTar.delete()
+        // 可执行权限只补真正需要的二进制，避免逐文件 fork
+        for (bin in listOf(l.nodeBin, File(l.dshHome, "node/bin/corepack"))) {
+            if (bin.isFile) {
+                ProcessBuilder("chmod", "0755", bin.absolutePath).start().waitFor()
+            }
+        }
+    }
+
     /**
      * 引擎及其子进程（bash 等）的库查找路径。node/lib 在前，其次 Termux bash 的运行库目录。
      * Termux 二进制的 RUNPATH 写死 /data/data/com.termux/files/usr/lib（本应用不可达），
@@ -162,6 +204,24 @@ object RuntimeInstaller {
     fun isInstalled(l: Layout): Boolean =
         l.bashBin.isFile && l.nodeBin.isFile && l.npmCli.isFile && l.kernelBin.isFile
 
+    /**
+     * 已安装设备的运行时包升级判定：manifest 记录的包标签落后于 APK 内置标签即为需升级
+     * （如 runtime-v0.0.1 自编 node → runtime-v0.0.2 Termux node）。只换包，不重装内核。
+     */
+    fun needsBundleUpgrade(l: Layout): Boolean =
+        isInstalled(l) && !(runCatching { l.manifest.readText() }.getOrDefault(""))
+            .contains("\"bundle\": \"$BUNDLE_TAG\"")
+
+    /** 只重新下载并解压运行时包（node/npm/native），内核与用户数据不动。 */
+    fun upgradeBundle(l: Layout, onProgress: (Double) -> Unit, onStage: (String) -> Unit): Result<Unit> =
+        runCatching {
+            l.tmpDir.mkdirs()
+            fetchAndExtractBundle(l, { frac -> onProgress(0.05 + frac * 0.75) },
+                { frac -> onProgress(0.80 + frac * 0.19) }, onStage)
+            onProgress(1.0)
+            writeManifest(l)
+        }
+
     fun install(context: Context, l: Layout, onProgress: (Double) -> Unit, onStage: (String) -> Unit): Result<Unit> =
         runCatching {
             l.dshHome.mkdirs()
@@ -170,34 +230,8 @@ object RuntimeInstaller {
             ensureBashRuntime(context, l)
             onProgress(0.05)
 
-            onStage("下载运行时")
-            val bundleTar = File(l.tmpDir, "runtime-bundle.tar.gz")
-            var lastErr: Exception? = null
-            var ok = false
-            for (src in BUNDLE_SOURCES) {
-                try {
-                    onStage("下载运行时（${hostOf(src)}）")
-                    download(src, bundleTar) { frac -> onProgress(0.05 + frac * 0.40) }
-                    ok = true
-                    break
-                } catch (e: Exception) {
-                    lastErr = e
-                    bundleTar.delete()
-                }
-            }
-            if (!ok) throw (lastErr ?: IllegalStateException("all download sources failed"))
-
-            onStage("解压运行时")
-            extractTarGz(bundleTar, l.dshHome,
-                { frac -> onProgress(0.45 + frac * 0.15) },
-                { count -> onStage("解压运行时（$count 个文件）") })
-            bundleTar.delete()
-            // 可执行权限只补真正需要的二进制，避免逐文件 fork
-            for (bin in listOf(l.nodeBin, File(l.dshHome, "node/bin/corepack"))) {
-                if (bin.isFile) {
-                    ProcessBuilder("chmod", "0755", bin.absolutePath).start().waitFor()
-                }
-            }
+            fetchAndExtractBundle(l, { frac -> onProgress(0.05 + frac * 0.40) },
+                { frac -> onProgress(0.45 + frac * 0.15) }, onStage)
 
             onStage("安装 DSH 内核")
             // 清空上次安装的日志，避免 append 模式累积旧错误混淆诊断
@@ -325,7 +359,8 @@ object RuntimeInstaller {
         l.manifest.writeText(
             "{\n" +
             "  \"bash\": {\"path\": \"bin/bash\", \"linked\": \"dynamic\", \"source\": \"termux\", \"version\": \"" + BASH_VERSION + "\", \"libs\": \"lib\"},\n" +
-            "  \"node\": {\"version\": \"24.24.0\", \"path\": \"node/bin/node\"},\n" +
+            "  \"node\": {\"version\": \"" + NODE_VERSION + "\", \"path\": \"node/bin/node\", \"source\": \"termux\"},\n" +
+            "  \"bundle\": \"" + BUNDLE_TAG + "\",\n" +
             "  \"npm\": {\"path\": \"node/lib/node_modules/npm\"},\n" +
             "  \"dsh\": {\"version\": \"" + DSH_KERNEL_VERSION + "\", \"profile\": \"web\"}\n" +
             "}\n"

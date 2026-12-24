@@ -72,6 +72,9 @@ object EngineManager {
             environment().putAll(extraEnv)
             environment()["DSH_HOME"] = dshHome.absolutePath
             environment()["PATH"] = "${bashBin.parentFile.absolutePath}:/system/bin:/system/xbin"
+            // Termux 版 node 内置的默认 shell 路径指向 Termux 目录（本应用不可达），
+            // child_process 的 shell:true 等场景会读 SHELL，指到我们的 bash
+            environment()["SHELL"] = bashBin.absolutePath
             // node 动态链接 NDK 的 libc++_shared.so，随 bundle 分发在 node/lib/；
             // 其后是 Termux 版 bash 的运行库目录（bash 作为引擎子进程继承本变量）
             environment()["LD_LIBRARY_PATH"] = RuntimeInstaller.ldLibraryPath(RuntimeInstaller.layout(dshHome))
@@ -120,6 +123,25 @@ object EngineManager {
                 }
             }.onFailure {
                 appendLine("bash --version: 失败 ${it.message}")
+            }
+            // Intl.Segmenter 探针（独立子进程、不加载 shim）：自编 node 在此 SIGSEGV（139），
+            // Termux node 预期 exit 0。结果决定 shim 里的纯 JS 替代能否撤除
+            runCatching {
+                val probe = ProcessBuilder(
+                    nodeBin.absolutePath, "-e",
+                    "new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment('abc');console.log('segment ok')",
+                ).apply {
+                    environment()["LD_LIBRARY_PATH"] = File(dshHome, "node/lib").absolutePath
+                }.start()
+                val exited = probe.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)
+                if (!exited) {
+                    probe.destroyForcibly()
+                    appendLine("Intl.Segmenter 探针: 超时（20s）")
+                } else {
+                    appendLine("Intl.Segmenter 探针: exit ${probe.exitValue()}")
+                }
+            }.onFailure {
+                appendLine("Intl.Segmenter 探针: 失败 ${it.message}")
             }
             // native 模块清单：登录式 SIGSEGV 嫌疑=懒加载的错平台 prebuild（bionic
             // node 加载 glibc/musl .so 静默段错误），启动时扫一遍全部 .node/.so

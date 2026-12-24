@@ -123,3 +123,13 @@
 - 构建：本机 `/tmp/gradle-8.13` + `JAVA_HOME=/tmp/jdk-17.0.21.1+2`（系统 Java 21 无 javac，直接编会报 JAVA_COMPILER 缺失）→ `DSH-Mini-0.0.1-v60-termux-bash.apk`；APK 内 bash 与 4 库 SHA256 均与来源记录一致 [事实]
 - **未验证（需真机）**：① bash 能否加载 4 个库（诊断头 `bash --version` 应为 5.3.20(1)-release 且 exit 0）；② 内建命令后能否正常退出（`echo a; echo b` 应回显两行并返回）；③ `LD_LIBRARY_PATH` 新增 `dsh/lib` 后系统命令是否仍正常（若系统命令崩溃，首疑此项）；④ 登录/会话保存是否不受影响
 - 未处理：`.github/workflows/compile-runtime.yml` 的自编 bash 任务保留未删；node 仍为自编 24.24.0 + Segmenter JS 替代
+- 22:33 宝宝反馈 v60「bash 这边几乎没有问题」[事实：宝宝口头]（「几乎」所指的剩余问题未追问）
+
+## 22:50 v61：node 换为 Termux 版（运行时包 runtime-v0.0.2）
+
+- 做法：新增 `tools/android/collect-termux-node.py`（清华镜像优先、官方源兜底，逐包对官方索引 SHA256；取 nodejs-lts 24.24.0-1 + libc++ 30 + openssl 4.1.1 + c-ares + libicu 79.1 + libsqlite + zlib，ELF NEEDED 递归得 9 个库）→ 新包布局同 v0.0.1（`node/bin/node`、`node/bin/corepack`、`node/lib/*.so`、`node/lib/node_modules`、`native/`），npm/corepack/native 原样沿用旧包，不再带 `runtime/bash.aarch64`；产物 39,015,662 字节，sha256 `7c4b1719…288a2296`，来源记录 `build/runtime-bundle/termux-node-source.json`（build/ 不入库）[事实]
+- 发布：GitHub Release `runtime-v0.0.2` 新建并上传（runtime-v0.0.1 保留可回退）；三个下载地址均返回 206 [事实]
+- node 内写死的 Termux 路径（未改二进制，同 Soodok 用法）：`usr/bin/bash`、`usr/bin/sh`（child_process 默认 shell）、`usr/tmp`、`usr/lib`（RUNPATH）、`usr/include` 等；对策=引擎环境新增 `SHELL=<dsh>/bin/bash`，`TMPDIR`/`LD_LIBRARY_PATH` 原已设置 [假设：默认 shell 场景是否真被触发未验证]
+- 应用改动：`BUNDLE_TAG=runtime-v0.0.2`；`needsBundleUpgrade()`（manifest 无该 bundle 标签）→ MainActivity 启动时 `upgradeRuntime()` 只重下并解压运行时包、不重装内核；诊断头新增不加载 shim 的 `Intl.Segmenter` 子进程探针（exit 0=原生可用；139=仍崩）；版本 0.0.1-61
+- **未验证（需真机）**：① 升级路径（下载 39MB、解压覆盖、manifest 写入）；② Termux node 能否加载 9 个库并启动内核（`node --version` 行）；③ `Intl.Segmenter 探针` 是否 exit 0——若是，下一版撤除 shim 中的纯 JS 替代；④ 登录、会话保存、`require_builtin.node` 等 NDK r30 编译的原生模块与 Termux libc++ 混用是否正常；⑤ 中文/日期显示是否改善
+- 回退：manifest 删去 `bundle` 行不会回退（会再次升级）；真回退=改 `BUNDLE_TAG` 为 v0.0.1 重打包，或手机上「重装运行时」后装回 v60 APK

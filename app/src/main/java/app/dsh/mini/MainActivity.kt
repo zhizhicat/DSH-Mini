@@ -123,8 +123,33 @@ class MainActivity : ComponentActivity() {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         uiState = if (RuntimeInstaller.isInstalled(layout)) UiState.IdleReady else UiState.NotInstalled
+        // 已安装设备的运行时包升级（如自编 node → Termux node）：只换包，内核与数据不动
+        if (RuntimeInstaller.needsBundleUpgrade(layout)) upgradeRuntime()
         autoEnter = getSharedPreferences("dsh_settings", MODE_PRIVATE).getBoolean("auto_enter_dsh", true)
         setContent { Home() }
+    }
+
+    private fun upgradeRuntime() {
+        uiState = UiState.Installing
+        progress = 0f
+        stage = "升级运行时"
+        lastError = null
+        lifecycleScope.launch(Dispatchers.IO) {
+            val r = RuntimeInstaller.upgradeBundle(
+                layout,
+                { p -> progress = p.toFloat() },
+                { s -> stage = "升级运行时：$s" },
+            )
+            withContext(Dispatchers.Main) {
+                if (r.isSuccess) {
+                    uiState = UiState.IdleReady
+                } else {
+                    // 下载阶段失败时旧运行时完好，仍可进入；解压阶段失败会在引擎日志里暴露
+                    uiState = UiState.IdleReady
+                    lastError = r.exceptionOrNull()?.message ?: "运行时升级失败"
+                }
+            }
+        }
     }
 
     private fun installRuntime() {

@@ -13,8 +13,13 @@
   - libiconv（LGPL-2.1）：源码 https://ftp.gnu.org/pub/gnu/libiconv/ ，构建配方 `packages/libiconv`
   - ncurses（X11 许可）：源码 https://invisible-island.net/ncurses/ ，构建配方 `packages/ncurses`
   - libandroid-support（Apache-2.0 / MIT）：源码 https://github.com/termux/libandroid-support
-- **Node.js**：在线安装的 bionic node 二进制，版权归 Node.js 贡献者（MIT 为主），
-  源码见 https://github.com/nodejs/node 。
+- **Node.js 及其运行库**：在线安装的运行时包 `runtime-v0.0.2` 内的 node 取自 Termux 官方软件源
+  （`nodejs-lts` 24.24.0，termux-packages 构建，二进制未改动），版权归 Node.js 贡献者（MIT 为主），
+  源码见 https://github.com/nodejs/node 。随包的运行库同样来自 Termux 源：
+  libc++（Apache-2.0 with LLVM Exception）、OpenSSL（Apache-2.0）、c-ares（MIT）、
+  ICU（Unicode License）、SQLite（Public Domain）、zlib（Zlib）。
+  各包版本与 SHA256 见构建产物目录中的 `termux-node-source.json`（由 `tools/android/collect-termux-node.py` 生成）。
+  运行时包内的 npm / corepack 来自 npm 官方发布包（Artistic-2.0 / MIT）。
 - **DSH 内核**：经 npm 正常安装的 DeepSeek Harness 包（**MIT**，据 npm manifest），
   壳不链接、不修改其内容，版权归其上游所有。
 
