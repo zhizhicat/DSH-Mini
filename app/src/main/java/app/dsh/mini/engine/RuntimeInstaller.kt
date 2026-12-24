@@ -28,16 +28,44 @@ object RuntimeInstaller {
         "https://ghproxy.net/https://github.com/$BUNDLE_PATH",
     )
 
-    data class Layout(val dshHome: File) {
-        val binDir: File get() = File(dshHome, "bin")
+    /**
+     * 目录结构（v69 起；v68 及之前全部混在 files/dsh/ 一层下）：
+     *
+     *   files/
+     *     runtime/          运行时：升级/重装时整体替换，绝不放用户数据
+     *       bash/           bin/{bash, su 闸门} + lib/（Termux bash 运行库）
+     *       node/            bin/node + lib/（node 的库与 npm）
+     *       dsh/             内核安装目录（package.json + node_modules）
+     *       native/         自编译的原生模块
+     *       compat/         安卓兼容层
+     *       manifest.json   组件版本清单
+     *     dsh-home/         $DSH_HOME：账号凭据、会话、附件、配置（用户资产，升级不动）
+     *     workspace/        默认工作区（引擎 cwd）
+     *     tmp/              临时文件与日志
+     *     cache/npm/        npm 下载缓存
+     */
+    data class Layout(val filesDir: File) {
+        val runtimeDir: File get() = File(filesDir, "runtime")
+        val bashDir: File get() = File(runtimeDir, "bash")
+        /** bash 与 su 闸门同目录（PATH 首位） */
+        val binDir: File get() = File(bashDir, "bin")
         val bashBin: File get() = File(binDir, "bash")
-        val nodeBin: File get() = File(dshHome, "node/bin/node")
-        val npmCli: File get() = File(dshHome, "node/lib/node_modules/npm/bin/npm-cli.js")
-        val kernelBin: File get() = File(dshHome, "dsh/node_modules/@deepseek-ai/dsh/lib/bin.js")
-        val tmpDir: File get() = File(dshHome, "tmp")
-        val manifest: File get() = File(dshHome, "manifest.json")
         /** Termux 版 bash 的运行库（libandroid-support/readline/iconv/ncursesw），经 LD_LIBRARY_PATH 查找 */
-        val bashLibDir: File get() = File(dshHome, "lib")
+        val bashLibDir: File get() = File(bashDir, "lib")
+        val nodeDir: File get() = File(runtimeDir, "node")
+        val nodeBin: File get() = File(nodeDir, "bin/node")
+        val npmCli: File get() = File(nodeDir, "lib/node_modules/npm/bin/npm-cli.js")
+        val dshDir: File get() = File(runtimeDir, "dsh")
+        val kernelBin: File get() = File(dshDir, "node_modules/@deepseek-ai/dsh/lib/bin.js")
+        val nativeDir: File get() = File(runtimeDir, "native")
+        val compatDir: File get() = File(runtimeDir, "compat")
+        val manifest: File get() = File(runtimeDir, "manifest.json")
+        val dshHome: File get() = File(filesDir, "dsh-home")
+        val workspaceDir: File get() = File(filesDir, "workspace")
+        val tmpDir: File get() = File(filesDir, "tmp")
+        val npmCacheDir: File get() = File(filesDir, "cache/npm")
+        /** v68 及之前的旧运行时目录（重装运行时时清理） */
+        val legacyDshDir: File get() = File(filesDir, "dsh")
     }
 
     /**
@@ -46,14 +74,14 @@ object RuntimeInstaller {
      */
     private const val BASH_RUNTIME_STAMP = "termux-bash-5.3.20-a09255a9f2e4"
 
-    fun layout(dshHome: File) = Layout(dshHome)
+    fun layout(filesDir: File) = Layout(filesDir)
 
     /**
      * 从 APK assets 释放原生 require_builtin.node（android-arm64 N-API，NDK r30 交叉编译）。
      * 与 bundle 解耦：装 App 即得，不依赖 bundle 重新下载。幂等。
      */
     fun extractNativeBinding(context: Context, l: Layout) {
-        val dstDir = File(l.dshHome, "native/napi-v9-android-arm64")
+        val dstDir = File(l.nativeDir, "napi-v9-android-arm64")
         val dst = File(dstDir, "require_builtin.node")
         if (dst.isFile) return
         dstDir.mkdirs()
@@ -72,7 +100,7 @@ object RuntimeInstaller {
      */
     fun ensureAndroidCompat(context: Context, l: Layout) {
         // 1) platform 伪装 shim
-        val compatDir = File(l.dshHome, "compat")
+        val compatDir = l.compatDir
         compatDir.mkdirs()
         val shim = File(compatDir, "android-compat-shim.cjs")
         context.assets.open("runtime/android-compat-shim.cjs").use { input ->
@@ -81,8 +109,8 @@ object RuntimeInstaller {
 
         // 2) bionic flock addon 注入内核 node_modules
         val pkgDir = File(
-            l.dshHome,
-            "dsh/node_modules/@deepseek-ai/node-addon-system-linux-arm64",
+            l.dshDir,
+            "node_modules/@deepseek-ai/node-addon-system-linux-arm64",
         )
         val muslDir = File(pkgDir, "bin/musl")
         val dstNode = File(muslDir, "system.node")
@@ -110,23 +138,17 @@ object RuntimeInstaller {
         //    改名让它优雅报错（MODULE_NOT_FOUND）而非疑似段错误。禁用后终端功能不可用，
         //    但登录链路可继续二分归因。
         runCatching {
-            val ptyPrebuilds = File(
-                l.dshHome,
-                "dsh/node_modules/node-pty/prebuilds/linux-arm64",
-            )
-            val disabled = File(
-                l.dshHome,
-                "dsh/node_modules/node-pty/prebuilds/linux-arm64.disabled",
-            )
+            val ptyPrebuilds = File(l.dshDir, "node_modules/node-pty/prebuilds/linux-arm64")
+            val disabled = File(l.dshDir, "node_modules/node-pty/prebuilds/linux-arm64.disabled")
             if (ptyPrebuilds.isDirectory && !disabled.isDirectory) {
                 ptyPrebuilds.renameTo(disabled)
             }
         }
     }
 
-    val androidCompatShimPath: (Layout) -> File = { File(it.dshHome, "compat/android-compat-shim.cjs") }
+    val androidCompatShimPath: (Layout) -> File = { File(it.compatDir, "android-compat-shim.cjs") }
 
-    /** 下载运行时包（多源回退）并解压到 <dsh>/，补齐可执行权限。 */
+    /** 下载运行时包（多源回退）并解压到 files/runtime/，补齐可执行权限。 */
     private fun fetchAndExtractBundle(
         l: Layout,
         onDownloadProgress: (Double) -> Unit,
@@ -151,12 +173,13 @@ object RuntimeInstaller {
         if (!ok) throw (lastErr ?: IllegalStateException("all download sources failed"))
 
         onStage("解压运行时")
-        extractTarGz(bundleTar, l.dshHome,
+        l.runtimeDir.mkdirs()
+        extractTarGz(bundleTar, l.runtimeDir,
             onExtractProgress,
             { count -> onStage("解压运行时（$count 个文件）") })
         bundleTar.delete()
         // 可执行权限只补真正需要的二进制，避免逐文件 fork
-        for (bin in listOf(l.nodeBin, File(l.dshHome, "node/bin/corepack"))) {
+        for (bin in listOf(l.nodeBin, File(l.nodeDir, "bin/corepack"))) {
             if (bin.isFile) {
                 ProcessBuilder("chmod", "0755", bin.absolutePath).start().waitFor()
             }
@@ -169,7 +192,7 @@ object RuntimeInstaller {
      * LD_LIBRARY_PATH 优先级高于 DT_RUNPATH，故 bash 的库靠这里找到。
      */
     fun ldLibraryPath(l: Layout): String =
-        File(l.dshHome, "node/lib").absolutePath + ":" + l.bashLibDir.absolutePath
+        File(l.nodeDir, "lib").absolutePath + ":" + l.bashLibDir.absolutePath
 
     /**
      * 释放 Termux 版 bash 及其运行库（幂等，安装时与每次启动前调用）。
@@ -223,6 +246,7 @@ object RuntimeInstaller {
     fun install(context: Context, l: Layout, onProgress: (Double) -> Unit, onStage: (String) -> Unit): Result<Unit> =
         runCatching {
             l.dshHome.mkdirs()
+            l.workspaceDir.mkdirs()
             l.tmpDir.mkdirs()
             onStage("释放 bash")
             ensureBashRuntime(context, l)
@@ -237,7 +261,7 @@ object RuntimeInstaller {
             File(l.tmpDir, "npm-install.err").delete()
             val npm = ProcessBuilder(
                 l.nodeBin.absolutePath, l.npmCli.absolutePath,
-                "install", "--prefix", File(l.dshHome, "dsh").absolutePath,
+                "install", "--prefix", l.dshDir.absolutePath,
                 "--registry", NPM_REGISTRY,
                 DSH_KERNEL_VERSION,
                 "--no-audit", "--no-fund", "--loglevel", "error",
@@ -249,6 +273,8 @@ object RuntimeInstaller {
                 environment()["LD_LIBRARY_PATH"] = ldLibraryPath(l)
                 environment()["HOME"] = l.dshHome.absolutePath
                 environment()["TMPDIR"] = l.tmpDir.absolutePath
+                // npm 缓存不落在 dsh-home（那里只放用户数据）
+                environment()["npm_config_cache"] = l.npmCacheDir.absolutePath
             }
             val npmProc = npm.start()
             npmProc.inputStream.use { it.copyTo(FileOutputStream(File(l.tmpDir, "npm-install.log"))) }
@@ -366,7 +392,7 @@ object RuntimeInstaller {
         val bash = runBinary(l, l.bashBin.absolutePath, "--version")
             ?.lineSequence()?.firstOrNull()
             ?.let { Regex("(\\d+\\.\\d+\\.\\d+)").find(it)?.groupValues?.get(1) }
-        val pkg = File(l.dshHome, "dsh/node_modules/@deepseek-ai/dsh/package.json")
+        val pkg = File(l.dshDir, "node_modules/@deepseek-ai/dsh/package.json")
         val dsh = runCatching {
             Regex("\"version\"\\s*:\\s*\"([^\"]+)\"").find(pkg.readText())?.groupValues?.get(1)
         }.getOrNull()
@@ -388,10 +414,10 @@ object RuntimeInstaller {
         val v = localVersions(l)
         l.manifest.writeText(
             "{\n" +
-            "  \"bash\": {\"path\": \"bin/bash\", \"linked\": \"dynamic\", \"source\": \"termux\", \"version\": \"" + (v.bash ?: "unknown") + "\", \"libs\": \"lib\"},\n" +
-            "  \"node\": {\"path\": \"node/bin/node\", \"source\": \"termux\", \"version\": \"" + (v.node ?: "unknown") + "\"},\n" +
+            "  \"bash\": {\"path\": \"runtime/bash/bin/bash\", \"linked\": \"dynamic\", \"source\": \"termux\", \"version\": \"" + (v.bash ?: "unknown") + "\", \"libs\": \"runtime/bash/lib\"},\n" +
+            "  \"node\": {\"path\": \"runtime/node/bin/node\", \"source\": \"termux\", \"version\": \"" + (v.node ?: "unknown") + "\"},\n" +
             "  \"bundle\": \"" + BUNDLE_TAG + "\",\n" +
-            "  \"npm\": {\"path\": \"node/lib/node_modules/npm\"},\n" +
+            "  \"npm\": {\"path\": \"runtime/node/lib/node_modules/npm\"},\n" +
             "  \"dsh\": {\"profile\": \"web\", \"spec\": \"" + DSH_KERNEL_VERSION + "\", \"version\": \"" + (v.dsh ?: "unknown") + "\"}\n" +
             "}\n"
         )

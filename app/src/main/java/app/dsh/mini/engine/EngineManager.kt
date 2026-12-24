@@ -29,17 +29,13 @@ object EngineManager {
 
     /**
      * 启动引擎。
-     * @param dshHome 沙箱 DSH_HOME（/data/user/0/app.dsh.mini/files/dsh）
-     * @param nodeBin node 可执行文件绝对路径
-     * @param bashBin bash 绝对路径（经 PATH 注入，dsh 的 tool-bash 子进程用）
+     * @param l 目录结构（files/{runtime,dsh-home,workspace,tmp}，见 RuntimeInstaller.Layout）
      * @param port web 端口（默认 3080）
      * @param onReady 就绪回调（子线程，携带 tokenized URL）
      * @param onExit 进程退出回调（子线程，携带 exit code）
      */
     fun start(
-        dshHome: File,
-        nodeBin: File,
-        bashBin: File,
+        l: RuntimeInstaller.Layout,
         port: Int = 3080,
         extraEnv: Map<String, String> = emptyMap(),
         nodeArgs: List<String> = emptyList(),
@@ -48,9 +44,11 @@ object EngineManager {
     ): Result<Unit> = runCatching {
         check(!isRunning()) { "engine already running" }
 
-        val kernelBin = File(dshHome, "dsh/node_modules/@deepseek-ai/dsh/lib/bin.js")
-        check(kernelBin.isFile) { "dsh kernel not installed: $kernelBin" }
-        ensureRequireBuiltinBinding(dshHome)
+        val dshHome = l.dshHome
+        val nodeBin = l.nodeBin
+        val bashBin = l.bashBin
+        check(l.kernelBin.isFile) { "dsh kernel not installed: ${l.kernelBin}" }
+        ensureRequireBuiltinBinding(l)
 
         readyUrl = null
         val argv = buildList {
@@ -58,8 +56,8 @@ object EngineManager {
             addAll(nodeArgs)
             // SIGSEGV 等致命错误时生成诊断报告（含 native 堆栈帧），落 tmp 供尸检
             add("--report-on-fatalerror")
-            add("--report-directory=${File(dshHome, "tmp").absolutePath}")
-            add(kernelBin.absolutePath)
+            add("--report-directory=${l.tmpDir.absolutePath}")
+            add(l.kernelBin.absolutePath)
             add("--profile")
             add("web")
             add("--no-open")
@@ -68,7 +66,7 @@ object EngineManager {
         }
         // su 闸门（同官方安卓版做法）：PATH 首位放一个只报错的 su 遮罩，
         // AI 子进程调用 su 一律失败，覆盖系统的 /system/bin/su（已 root 的机器也不放行）
-        val gateDir = File(dshHome, "bin").apply { mkdirs() }
+        val gateDir = l.binDir.apply { mkdirs() }
         val suShim = File(gateDir, "su")
         suShim.writeText(
             "#!/system/bin/sh\n" +
@@ -93,23 +91,23 @@ object EngineManager {
             environment()["SHELL"] = bashBin.absolutePath
             // node 动态链接 NDK 的 libc++_shared.so，随 bundle 分发在 node/lib/；
             // 其后是 Termux 版 bash 的运行库目录（bash 作为引擎子进程继承本变量）
-            environment()["LD_LIBRARY_PATH"] = RuntimeInstaller.ldLibraryPath(RuntimeInstaller.layout(dshHome))
+            environment()["LD_LIBRARY_PATH"] = RuntimeInstaller.ldLibraryPath(l)
             environment()["HOME"] = dshHome.absolutePath
-            environment()["TMPDIR"] = File(dshHome, "tmp").absolutePath
+            environment()["TMPDIR"] = l.tmpDir.absolutePath
             // bionic 线程默认栈小于 glibc（安卓上深 native 调用有爆栈嫌疑，SIGSEGV
             // 无遗言的经典机理）：libuv 线程池栈调大到 16MB（登录写凭据走 fs 线程池）
             environment()["UV_THREADPOOL_STACK_SIZE"] = "16777216"
             // 内核用 cwd 创建默认工作区：不设则落在 "/" 上报"无法创建默认工作区"
-            val ws = File(dshHome, "workspace")
+            val ws = l.workspaceDir
             ws.mkdirs()
             directory(ws)
         }
         process = pb.start()
 
         // 诊断头：node 自检 + 完整 argv，启动失败时一眼分辨"node 坏了"还是"参数/兼容层坏了"
-        val logFile = File(dshHome, "tmp/engine.log")
-        val errFile = File(dshHome, "tmp/engine.err.log")
-        File(dshHome, "tmp").mkdirs()
+        l.tmpDir.mkdirs()
+        val logFile = File(l.tmpDir, "engine.log")
+        val errFile = File(l.tmpDir, "engine.err.log")
         logFile.delete()
         errFile.delete()
         val header = StringBuilder().apply {
@@ -117,7 +115,7 @@ object EngineManager {
             appendLine("argv: " + argv.joinToString(" "))
             runCatching {
                 val v = ProcessBuilder(nodeBin.absolutePath, "--version").apply {
-                    environment()["LD_LIBRARY_PATH"] = File(dshHome, "node/lib").absolutePath
+                    environment()["LD_LIBRARY_PATH"] = File(l.nodeDir, "lib").absolutePath
                 }.start().inputStream.bufferedReader().readText().trim()
                 appendLine("node --version: $v")
             }.onFailure {
@@ -127,7 +125,7 @@ object EngineManager {
             // 带超时：bash 若异常挂起不能拖住引擎启动
             runCatching {
                 val proc = ProcessBuilder(bashBin.absolutePath, "--version").apply {
-                    environment()["LD_LIBRARY_PATH"] = RuntimeInstaller.ldLibraryPath(RuntimeInstaller.layout(dshHome))
+                    environment()["LD_LIBRARY_PATH"] = RuntimeInstaller.ldLibraryPath(l)
                 }.start()
                 val exited = proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
                 if (!exited) {
@@ -147,7 +145,7 @@ object EngineManager {
                     nodeBin.absolutePath, "-e",
                     "new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment('abc');console.log('segment ok')",
                 ).apply {
-                    environment()["LD_LIBRARY_PATH"] = File(dshHome, "node/lib").absolutePath
+                    environment()["LD_LIBRARY_PATH"] = File(l.nodeDir, "lib").absolutePath
                 }.start()
                 val exited = probe.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)
                 if (!exited) {
@@ -162,7 +160,7 @@ object EngineManager {
             // native 模块清单：登录式 SIGSEGV 嫌疑=懒加载的错平台 prebuild（bionic
             // node 加载 glibc/musl .so 静默段错误），启动时扫一遍全部 .node/.so
             runCatching {
-                val root = File(dshHome, "dsh")
+                val root = l.dshDir
                 appendLine("---- native 模块清单 ----")
                 root.walkTopDown()
                     .filter { it.isFile && (it.name.endsWith(".node") || it.name.endsWith(".so")) }
@@ -172,7 +170,7 @@ object EngineManager {
             }
             appendLine("------------------------")
         }
-        File(dshHome, "tmp/engine.log").appendText(header.toString())
+        logFile.appendText(header.toString())
 
         val p = process!!
         Thread {
@@ -238,14 +236,14 @@ object EngineManager {
      * 启动前放置到 npm 包约定的本地 build 路径。缺失时退回 JS stub（语义等价的
      * 无限制变体：requireBuiltin(id) → Node 内置 require，isAllowedInternalId() → true）。
      */
-    private fun ensureRequireBuiltinBinding(dshHome: File) {
-        val pkgDir = File(dshHome, "dsh/node_modules/node-addon-require-builtin")
+    private fun ensureRequireBuiltinBinding(l: RuntimeInstaller.Layout) {
+        val pkgDir = File(l.dshDir, "node_modules/node-addon-require-builtin")
         if (!pkgDir.isDirectory) return
         // v51 stderr 实证：shim 伪装 platform=linux 后，native-custom-loader 只按
         // linux 命名搜索（node-v137-linux-arm64-musl / napi-v9-linux-arm64-musl），
         // 不会尝试 android 命名路径。NDK 编译版内容与目录命名无关（bionic 实现），
         // 故同文件落位 android + linux 双命名，伪装前后两套查找都能命中。
-        val nativeSrc = File(dshHome, "native/napi-v9-android-arm64/require_builtin.node")
+        val nativeSrc = File(l.nativeDir, "napi-v9-android-arm64/require_builtin.node")
         val destDirs = listOf(
             "build/napi/napi-v9-android-arm64",
             "build/napi/napi-v9-linux-arm64-musl",

@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
     private var autoEnter by mutableStateOf(true)
 
     private val layout by lazy {
-        RuntimeInstaller.layout(File(filesDir, "dsh"))
+        RuntimeInstaller.layout(filesDir)
     }
 
     private val notifPermission =
@@ -330,7 +330,7 @@ class MainActivity : ComponentActivity() {
         runCatching {
             val dir = File("/system/etc/security/cacerts")
             if (dir.isDirectory) {
-                val out = File(layout.dshHome, "tmp/cacert.pem")
+                val out = File(layout.tmpDir, "cacert.pem")
                 out.parentFile?.mkdirs()
                 out.bufferedWriter().use { w ->
                     dir.listFiles()?.sortedBy { it.name }?.forEach { f ->
@@ -356,9 +356,7 @@ class MainActivity : ComponentActivity() {
                 }
             val compatShim = RuntimeInstaller.androidCompatShimPath(layout)
             val r = EngineManager.start(
-                dshHome = layout.dshHome,
-                nodeBin = layout.nodeBin,
-                bashBin = layout.bashBin,
+                l = layout,
                 extraEnv = engineEnv,
                 nodeArgs = buildList {
                     add("--max-old-space-size=$oldSpace")
@@ -375,13 +373,13 @@ class MainActivity : ComponentActivity() {
                         if (uiState == UiState.Running || uiState == UiState.Starting) {
                             uiState = UiState.IdleReady
                             val engineLog = runCatching {
-                                File(filesDir, "dsh/tmp/engine.log").readText()
+                                File(layout.tmpDir, "engine.log").readText()
                             }.getOrDefault("")
                             val engineErr = runCatching {
-                                File(filesDir, "dsh/tmp/engine.err.log").readText()
+                                File(layout.tmpDir, "engine.err.log").readText()
                             }.getOrDefault("")
                             val reports = runCatching {
-                                File(filesDir, "dsh/tmp").listFiles { f -> f.name.startsWith("report.") }
+                                layout.tmpDir.listFiles { f -> f.name.startsWith("report.") }
                                     ?.sortedByDescending { it.lastModified() }?.map { it.name }
                             }.getOrDefault(emptyList()) ?: emptyList()
                             val oom = engineLog.contains("Allocation failed - JavaScript heap out of memory")
@@ -391,9 +389,9 @@ class MainActivity : ComponentActivity() {
                                 else -> null
                             }
                             // 完整报错链路：人话结论 → 环境快照 → 引擎日志尾 → 安装日志尾
-                            val caFile = File(filesDir, "dsh/tmp/cacert.pem")
+                            val caFile = File(layout.tmpDir, "cacert.pem")
                             val installLog = runCatching {
-                                File(filesDir, "dsh/tmp/npm-install.log").readText()
+                                File(layout.tmpDir, "npm-install.log").readText()
                             }.getOrDefault("")
                             lastError = buildString {
                                 appendLine("【结论】引擎已退出（code $code）" + (verdict?.let { "：$it" } ?: ""))
@@ -451,8 +449,8 @@ class MainActivity : ComponentActivity() {
         engineUrl = null
         lastError = null
         lifecycleScope.launch(Dispatchers.IO) {
-            // harness home = DSH_HOME（= dshHome），凭据在其根目录；walk 兜底覆盖
-            // 旧版残留（~/.dsh 子目录）与一切 .credentials.yaml，避免删错位置
+            // harness home = DSH_HOME（files/dsh-home），凭据在其根目录；walk 兜底覆盖
+            // 一切 .credentials.yaml，避免删错位置
             var removed = 0
             layout.dshHome.walkTopDown().forEach { f ->
                 if (f.name == ".credentials.yaml" && f.isFile) { if (f.delete()) removed++ }
@@ -476,7 +474,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 重装运行时：停引擎 → 回未安装态 → 后台删除运行时目录 */
+    /**
+     * 重装运行时：停引擎 → 回未安装态 → 后台删除运行时与临时目录。
+     * 只删 files/runtime 与 files/tmp（及 v68 之前的旧 files/dsh）；账号凭据、会话、
+     * 附件在 files/dsh-home，工作区在 files/workspace，均保留。
+     */
     private fun uninstallRuntime() {
         EngineManager.stop()
         EngineService.stop(this)
@@ -484,7 +486,9 @@ class MainActivity : ComponentActivity() {
         lastError = null
         uiState = UiState.NotInstalled
         lifecycleScope.launch(Dispatchers.IO) {
-            layout.dshHome.deleteRecursively()
+            layout.runtimeDir.deleteRecursively()
+            layout.tmpDir.deleteRecursively()
+            layout.legacyDshDir.deleteRecursively()
         }
     }
 
@@ -811,7 +815,7 @@ class MainActivity : ComponentActivity() {
                     Text("安装日志", color = fg, fontSize = 14.sp)
                 }
                 SettingRow(fg = fg, onClick = {
-                    openLog("引擎日志", listOf(File(layout.dshHome, "tmp/engine.log")))
+                    openLog("引擎日志", listOf(File(layout.tmpDir, "engine.log")))
                 }) {
                     Text("引擎日志", color = fg, fontSize = 14.sp)
                 }
@@ -995,7 +999,7 @@ class MainActivity : ComponentActivity() {
         var recreateKey by remember { mutableStateOf(0) }
         fun refreshLog() {
             val tail = runCatching {
-                File(layout.dshHome, "tmp/engine.log").readText().takeLast(2000)
+                File(layout.tmpDir, "engine.log").readText().takeLast(2000)
             }.getOrDefault("(无输出)")
             val jsPart = if (consoleErrors.isEmpty()) "" else "\n==== web console ====\n" + consoleErrors.takeLast(15).joinToString("\n")
             logText = (tail + jsPart).ifBlank { "(空)" }
