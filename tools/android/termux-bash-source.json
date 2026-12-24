@@ -1,0 +1,27 @@
+{
+  "bash": "5.3.20",
+  "packages": {
+    "bash": "5.3.20",
+    "libandroid-support": "29-1",
+    "readline": "8.3.6",
+    "ncurses": "6.6.20260307+really6.5.20250830",
+    "libiconv": "1.19.1"
+  },
+  "libs": [
+    "libandroid-support.so",
+    "libiconv.so",
+    "libncursesw.so.6",
+    "libreadline.so.8"
+  ],
+  "system_libs": [
+    "libc.so",
+    "libdl.so"
+  ],
+  "bash_sha256": "a09255a9f2e4e0b93846301a519c532abd47c1676e240f462190e9bcd71b4758",
+  "lib_sha256": {
+    "libandroid-support.so": "739cf829511d71dafd6c67fdbb70f3f0c6048642ea2e1967790ee961fde14430",
+    "libiconv.so": "540df15e445f9117ce757dedf54fefd93c4db34ecf2caf06ef1cb397ac6fc940",
+    "libncursesw.so.6": "795f855f5a988d9e89116847b2c9aa03720cedbc02026259ca735be25398c4c5",
+    "libreadline.so.8": "7437d5e30e2a326f3000286295cb9ba30a2e45f9ca5a91feba9ec12d0f1a161d"
+  }
+}

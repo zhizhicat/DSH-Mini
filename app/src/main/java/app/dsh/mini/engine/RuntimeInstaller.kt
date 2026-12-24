@@ -32,7 +32,16 @@ object RuntimeInstaller {
         val kernelBin: File get() = File(dshHome, "dsh/node_modules/@deepseek-ai/dsh/lib/bin.js")
         val tmpDir: File get() = File(dshHome, "tmp")
         val manifest: File get() = File(dshHome, "manifest.json")
+        /** Termux 版 bash 的运行库（libandroid-support/readline/iconv/ncursesw），经 LD_LIBRARY_PATH 查找 */
+        val bashLibDir: File get() = File(dshHome, "lib")
     }
+
+    /**
+     * bash 运行时标识：APK 内 bash 及其库变化时自动重新释放。
+     * 与 collect-termux-bash.py 产出的 bash-source.json 对应，改动 BASH_RUNTIME_STAMP 即触发升级。
+     */
+    const val BASH_VERSION = "5.3.20"
+    private const val BASH_RUNTIME_STAMP = "termux-bash-5.3.20-a09255a9f2e4"
 
     fun layout(dshHome: File) = Layout(dshHome)
 
@@ -114,6 +123,42 @@ object RuntimeInstaller {
 
     val androidCompatShimPath: (Layout) -> File = { File(it.dshHome, "compat/android-compat-shim.cjs") }
 
+    /**
+     * 引擎及其子进程（bash 等）的库查找路径。node/lib 在前，其次 Termux bash 的运行库目录。
+     * Termux 二进制的 RUNPATH 写死 /data/data/com.termux/files/usr/lib（本应用不可达），
+     * LD_LIBRARY_PATH 优先级高于 DT_RUNPATH，故 bash 的库靠这里找到。
+     */
+    fun ldLibraryPath(l: Layout): String =
+        File(l.dshHome, "node/lib").absolutePath + ":" + l.bashLibDir.absolutePath
+
+    /**
+     * 释放 Termux 版 bash 及其运行库（幂等，安装时与每次启动前调用）。
+     *
+     * 来源：tools/android/collect-termux-bash.py 从 Termux 官方 apt 源收集；
+     * 自编 bash（NDK r30）执行内建命令后用户态自旋，故弃用，详见 docs/登录SIGSEGV排查台账.md。
+     * 与 bundle 解耦：装 App 即得。bash 及全部库整体替换，以 lib/.bash-runtime 戳文件判断是否需要重做
+     * （已安装旧版自编 bash 的设备升级到含 Termux bash 的 APK 后自动替换）。
+     */
+    fun ensureBashRuntime(context: Context, l: Layout) {
+        val stamp = File(l.bashLibDir, ".bash-runtime")
+        if (l.bashBin.isFile && stamp.isFile && stamp.readText().trim() == BASH_RUNTIME_STAMP) return
+
+        l.binDir.mkdirs()
+        l.bashLibDir.mkdirs()
+        context.assets.open("runtime/bash.aarch64").use { input ->
+            FileOutputStream(l.bashBin).use { input.copyTo(it) }
+        }
+        ProcessBuilder("chmod", "0700", l.bashBin.absolutePath).start().waitFor()
+        val libs = context.assets.list("runtime/bash-lib").orEmpty()
+        check(libs.isNotEmpty()) { "runtime/bash-lib assets missing" }
+        for (name in libs) {
+            context.assets.open("runtime/bash-lib/$name").use { input ->
+                FileOutputStream(File(l.bashLibDir, name)).use { input.copyTo(it) }
+            }
+        }
+        stamp.writeText(BASH_RUNTIME_STAMP)
+    }
+
     fun isInstalled(l: Layout): Boolean =
         l.bashBin.isFile && l.nodeBin.isFile && l.npmCli.isFile && l.kernelBin.isFile
 
@@ -121,12 +166,8 @@ object RuntimeInstaller {
         runCatching {
             l.dshHome.mkdirs()
             l.tmpDir.mkdirs()
-            l.binDir.mkdirs()
             onStage("释放 bash")
-            context.assets.open("runtime/bash.aarch64").use { input ->
-                FileOutputStream(l.bashBin).use { input.copyTo(it) }
-            }
-            ProcessBuilder("chmod", "0700", l.bashBin.absolutePath).start().waitFor()
+            ensureBashRuntime(context, l)
             onProgress(0.05)
 
             onStage("下载运行时")
@@ -173,7 +214,7 @@ object RuntimeInstaller {
                 "--ignore-scripts",
             ).apply {
                 environment()["PATH"] = "${l.nodeBin.parentFile.absolutePath}:${l.binDir.absolutePath}:/system/bin:/system/xbin"
-                environment()["LD_LIBRARY_PATH"] = File(l.dshHome, "node/lib").absolutePath
+                environment()["LD_LIBRARY_PATH"] = ldLibraryPath(l)
                 environment()["HOME"] = l.dshHome.absolutePath
                 environment()["TMPDIR"] = l.tmpDir.absolutePath
             }
@@ -283,7 +324,7 @@ object RuntimeInstaller {
     private fun writeManifest(l: Layout) {
         l.manifest.writeText(
             "{\n" +
-            "  \"bash\": {\"path\": \"bin/bash\", \"linked\": \"dynamic\"},\n" +
+            "  \"bash\": {\"path\": \"bin/bash\", \"linked\": \"dynamic\", \"source\": \"termux\", \"version\": \"" + BASH_VERSION + "\", \"libs\": \"lib\"},\n" +
             "  \"node\": {\"version\": \"24.24.0\", \"path\": \"node/bin/node\"},\n" +
             "  \"npm\": {\"path\": \"node/lib/node_modules/npm\"},\n" +
             "  \"dsh\": {\"version\": \"" + DSH_KERNEL_VERSION + "\", \"profile\": \"web\"}\n" +

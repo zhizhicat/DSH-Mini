@@ -192,6 +192,11 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { RuntimeInstaller.extractNativeBinding(this@MainActivity, layout) }
+            // 释放 Termux 版 bash 及其运行库（幂等，按 lib/.bash-runtime 戳文件判断是否重做）
+            runCatching { RuntimeInstaller.ensureBashRuntime(this@MainActivity, layout) }
+                .onFailure {
+                    android.util.Log.w("DSHMini", "bash runtime extract failed", it)
+                }
             // Android 兼容注入（幂等）：platform 伪装 shim + bionic flock 插件。
             // 失败不阻塞启动，只会在 flock 报"平台不支持"时回退原状
             runCatching { RuntimeInstaller.ensureAndroidCompat(this@MainActivity, layout) }

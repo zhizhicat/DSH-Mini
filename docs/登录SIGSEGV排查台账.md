@@ -114,3 +114,12 @@
   - 对方案 B 的意义：可行性由「源码推断」升级为「同机实测」——适配动作仅需二进制 45 字节路径补丁 + `PATH`/`LD_LIBRARY_PATH`，另有「系统命令前 unset LD_LIBRARY_PATH」的已知坑
 - 21:58 换用 Termux 包的范围建议（答宝宝「是否连 node 一起换」）：**一起准备、分两步安装**——bash 先装先验（改动小、验证快），通过后再换 node；理由=一次只换一个变量，出问题能归因。node 侧：Termux 源 `nodejs-lts` 24.24.0（与我们当前版本号相同，DSH Mobile 候选清单为证）+ libicu 79.1；换后先用 `node -e "new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment('abc')"`（不加载 shim）确认退出 0，再撤 shim 的 Segmenter 替代；npm/npx 的 shebang 需改写。沙箱报错（bubblewrap/Landlock）与 node 来源无关，换 node 不会解决。
 - 另：dsh 内 AI 的沙箱报错与 v56 无关——内核在 Linux 上要 bubblewrap/Landlock，安卓都没有，内核拒绝无沙箱执行；ripgrep 为桌面二进制跑不起来；读文件失败原因未知
+
+## 22:15 v60：bash 换为 Termux 版（node 未动，留待下一版）
+
+- 做法：新增 `tools/android/collect-termux-bash.py`（从 Termux 官方 apt 源取 bash 5.3.20 + libandroid-support 29-1 + readline 8.3.6 + libiconv 1.19.1 + ncurses，按 ELF NEEDED 递归得 4 个库；SYS_BASHRC 路径等长改 `/dev/null`；符号链接解引用），产物进 `app/src/main/assets/runtime/bash.aarch64` + `bash-lib/`（4 库共 1.81 MB），来源记录 `tools/android/termux-bash-source.json` [事实：脚本输出，--check 复跑一致]
+- 二进制核对：与 Termux 原版仅差 45 字节（偏移 0x31c8e–0x31cba）；大小 880416 字节，与真机 DSH Mobile 的 bash 相同 [事实]
+- 应用改动（`RuntimeInstaller` / `EngineManager` / `MainActivity`）：`ensureBashRuntime` 按戳文件 `lib/.bash-runtime` 幂等释放 bash 与库（已装旧版的设备升级后自动替换）；`ldLibraryPath()` = `node/lib:dsh/lib`（Termux 二进制 RUNPATH 写死 Termux 目录，靠 LD_LIBRARY_PATH 优先于 DT_RUNPATH 找到库）；诊断头新增带 5s 超时的 `bash --version` 自检；manifest 记 bash 来源
+- 构建：本机 `/tmp/gradle-8.13` + `JAVA_HOME=/tmp/jdk-17.0.21.1+2`（系统 Java 21 无 javac，直接编会报 JAVA_COMPILER 缺失）→ `DSH-Mini-0.0.1-v60-termux-bash.apk`；APK 内 bash 与 4 库 SHA256 均与来源记录一致 [事实]
+- **未验证（需真机）**：① bash 能否加载 4 个库（诊断头 `bash --version` 应为 5.3.20(1)-release 且 exit 0）；② 内建命令后能否正常退出（`echo a; echo b` 应回显两行并返回）；③ `LD_LIBRARY_PATH` 新增 `dsh/lib` 后系统命令是否仍正常（若系统命令崩溃，首疑此项）；④ 登录/会话保存是否不受影响
+- 未处理：`.github/workflows/compile-runtime.yml` 的自编 bash 任务保留未删；node 仍为自编 24.24.0 + Segmenter JS 替代

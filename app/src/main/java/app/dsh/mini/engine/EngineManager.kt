@@ -72,8 +72,9 @@ object EngineManager {
             environment().putAll(extraEnv)
             environment()["DSH_HOME"] = dshHome.absolutePath
             environment()["PATH"] = "${bashBin.parentFile.absolutePath}:/system/bin:/system/xbin"
-            // node 动态链接 NDK 的 libc++_shared.so，随 bundle 分发在 node/lib/
-            environment()["LD_LIBRARY_PATH"] = File(dshHome, "node/lib").absolutePath
+            // node 动态链接 NDK 的 libc++_shared.so，随 bundle 分发在 node/lib/；
+            // 其后是 Termux 版 bash 的运行库目录（bash 作为引擎子进程继承本变量）
+            environment()["LD_LIBRARY_PATH"] = RuntimeInstaller.ldLibraryPath(RuntimeInstaller.layout(dshHome))
             environment()["HOME"] = dshHome.absolutePath
             environment()["TMPDIR"] = File(dshHome, "tmp").absolutePath
             // bionic 线程默认栈小于 glibc（安卓上深 native 调用有爆栈嫌疑，SIGSEGV
@@ -102,6 +103,23 @@ object EngineManager {
                 appendLine("node --version: $v")
             }.onFailure {
                 appendLine("node --version: 失败 ${it.message}")
+            }
+            // bash 自检：确认释放的是 Termux 版且依赖库可加载（库找不到时这里会直接报错）。
+            // 带超时：bash 若异常挂起不能拖住引擎启动
+            runCatching {
+                val proc = ProcessBuilder(bashBin.absolutePath, "--version").apply {
+                    environment()["LD_LIBRARY_PATH"] = RuntimeInstaller.ldLibraryPath(RuntimeInstaller.layout(dshHome))
+                }.start()
+                val exited = proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+                if (!exited) {
+                    proc.destroyForcibly()
+                    appendLine("bash --version: 超时未退出（5s），bash 异常")
+                } else {
+                    val bv = proc.inputStream.bufferedReader().readText().trim().lineSequence().firstOrNull().orEmpty()
+                    appendLine("bash --version: $bv (exit ${proc.exitValue()})")
+                }
+            }.onFailure {
+                appendLine("bash --version: 失败 ${it.message}")
             }
             // native 模块清单：登录式 SIGSEGV 嫌疑=懒加载的错平台 prebuild（bionic
             // node 加载 glibc/musl .so 静默段错误），启动时扫一遍全部 .node/.so
