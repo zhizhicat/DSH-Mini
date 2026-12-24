@@ -9,43 +9,55 @@
 // 仅当运行在 android 上才生效；对 linux/macOS 等真实平台无任何影响。
 'use strict';
 console.error('[shim] preload entered, real platform=' + process.platform);
-if (process.platform === 'android') {
+const isAndroid = process.platform === 'android';
+if (isAndroid) {
   Object.defineProperty(process, 'platform', { value: 'linux' });
   console.error('[shim] platform now=' + process.platform);
 }
 
-// ---- v57 冒烟测试：定位登录 SIGSEGV（启动后首次 TLS 是最强嫌疑）----
-// 原理：在 preload 阶段提前执行登录时会跑的原生路径，崩在哪一步，
-// engine.err.log 里最后一条 [smoke] 行就是真凶现场。均为异步/捕获，不打断启动。
-try {
-  require('node:crypto').createCipheriv(
-    'aes-128-cbc', Buffer.alloc(16, 1), Buffer.alloc(16, 2),
-  ).update(Buffer.alloc(32, 3));
-  console.error('[smoke] crypto aes-cbc: OK');
-} catch (e) {
-  console.error('[smoke] crypto aes-cbc error: ' + e.message);
+// ---- v58 硬链接替换：修复会话保存失败 ----
+// 现象（v57 实测）：对话时报
+//   EACCES: permission denied, link '…/session.v4.jsonl.zstd.<rand>.tmp' -> '…/session.v4.jsonl.zstd'
+// 原因：安卓系统不允许 app 在自己的数据目录创建硬链接，内核用 fs.link 把写好的
+// 临时文件提交为正式文件时被系统拒绝，导致每一轮对话都无法保存。
+// 修法：在进程内把 fs.link / fs.linkSync / fs.promises.link 换成等价实现——
+//   目标已存在 -> 报 EEXIST（与 link 一致）
+//   否则先把源文件复制到同目录中转名，再 rename 成目标（rename 在安卓可用，
+//   且目标文件是完整内容一次性出现的）
+// 与 link 的差别：源和目标不再是同一个文件的两份名字（各是一份内容），
+// 对"写临时文件 -> 提交 -> 删除临时文件"的用法没有影响。
+if (isAndroid) {
+  const fs = require('node:fs');
+  const { syncBuiltinESMExports } = require('node:module');
+
+  function linkReplaceSync(src, dst) {
+    let exists = true;
+    try { fs.lstatSync(dst); } catch (e) { if (e.code === 'ENOENT') exists = false; else throw e; }
+    if (exists) {
+      const e = new Error(`EEXIST: file already exists, link '${src}' -> '${dst}'`);
+      e.code = 'EEXIST'; e.errno = -17; e.syscall = 'link'; e.path = dst; e.dest = src;
+      throw e;
+    }
+    const staging = `${dst}.linkshim-${process.pid}-${Date.now()}`;
+    fs.copyFileSync(src, staging);
+    try { fs.renameSync(staging, dst); } catch (e) { try { fs.unlinkSync(staging); } catch {} throw e; }
+  }
+
+  let reported = false;
+  function noteOnce(where) {
+    if (reported) return;
+    reported = true;
+    console.error('[shim] fs.link replaced by copy+rename; first caller via ' + where);
+  }
+
+  fs.linkSync = function linkSync(src, dst) { noteOnce('linkSync'); return linkReplaceSync(src, dst); };
+  fs.link = function link(src, dst, callback) {
+    noteOnce('link');
+    if (typeof callback !== 'function') throw new TypeError('Callback must be a function');
+    try { linkReplaceSync(src, dst); callback(null); } catch (e) { callback(e); }
+  };
+  fs.promises.link = async function link(src, dst) { noteOnce('promises.link'); return linkReplaceSync(src, dst); };
+  // 内核是 ESM 打包，命名导出取的是补丁前的值，这里同步一次
+  syncBuiltinESMExports();
+  console.error('[shim] fs.link replacement installed');
 }
-try {
-  require('node:tls').rootCertificates; // 触发内置 CA 加载路径
-  console.error('[smoke] tls rootCertificates: OK (' + require('node:tls').rootCertificates.length + 'B)');
-} catch (e) {
-  console.error('[smoke] tls rootCertificates error: ' + e.message);
-}
-try {
-  require('node:https').get('https://www.baidu.com', { timeout: 10000 }, function (res) {
-    console.error('[smoke] https baidu: status=' + res.statusCode);
-    res.resume();
-  }).on('error', function (e) {
-    console.error('[smoke] https baidu error: ' + e.message);
-  });
-  console.error('[smoke] https baidu: request dispatched');
-} catch (e) {
-  console.error('[smoke] https baidu sync error: ' + e.message);
-}
-try {
-  require('/data/user/0/app.dsh.mini/files/dsh/dsh/node_modules/koffi');
-  console.error('[smoke] koffi require: OK');
-} catch (e) {
-  console.error('[smoke] koffi require error: ' + e.message);
-}
-console.error('[smoke] all dispatched');

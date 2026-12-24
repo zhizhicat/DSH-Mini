@@ -36,7 +36,22 @@
 - v49 platform 伪装与 binding 目录命名打架——改 platform 必须审计所有按 platform 分支的组件
 - v51 诊断三件套（node 自检/argv 落盘/stderr 分流）实战一轮定案，常驻保留
 
-## 当前状态（13:12）
+## 13:23 事实更新：两个问题分开
 
-- v57 引擎可启动可登录尝试，登录即崩，暂停迭代（宝宝拍板：先停，复盘再定）
-- 待确认：宝宝登录的具体操作（token 粘贴/账号密码？）与崩溃精确时机（点按钮瞬间/输入中/登录成功后 UI 刷新）
+| 路径 | 结果 |
+|---|---|
+| 浏览器跳转登录 | 引擎 SIGSEGV 退出（v52/54/56/57 均复现） |
+| 直接填 key | 引擎不退出，可进入对话 |
+| 填 key 后对话 | `EACCES … link`，本轮失败（独立问题，原因明确） |
+
+- 崩溃只出现在「浏览器跳转登录」路径；填 key 路径一次未崩
+- 会话保存失败原因：安卓不允许 app 创建硬链接，内核用 fs.link 提交会话文件被拒
+- 调用 fs.link 的具体包未定位（已排除 dsh-atomic-write / dsh-session / dsh-session-store / dsh-storage，均不含 link 调用）
+
+## v58：会话保存修复（13:32）
+
+- shim 内把 fs.link / fs.linkSync / fs.promises.link 替换为「目标已存在报 EEXIST，否则 copy 到中转名 + rename」（rename 在安卓可用）
+- syncBuiltinESMExports() 同步 ESM 命名导出；沙箱验证 4 种调用方式 + EEXIST 均符合预期
+- v57 冒烟测试已从 shim 移除（使命完成，避免每次启动对外发请求）
+- 首次被调用时 stderr 记录 `[shim] fs.link replaced by copy+rename; first caller via <方式>`
+- 待真机验证：填 key 后对话是否成功保存
