@@ -1009,16 +1009,9 @@ class MainActivity : ComponentActivity() {
             }
         )
         }
-        // 引擎日志入口：运行态右上角小按钮
-        Button(
-            onClick = { refreshLog(); showLog = true },
-            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0x66000000),
-                contentColor = Color(0xFFFFFFFF),
-            ),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-        ) { Text("LOG", fontSize = 12.sp) }
+        // v59：运行态右上角的「LOG」悬浮按钮按宝宝要求移除（遮挡 dsh 界面）。
+        // 引擎日志仍照常写入 engine.err.log / engine.out.log，需要时由 dsh 内的 AI 读取。
+        // 日志对话框本身保留，便于日后换个入口再接。
         }
         if (showLog) {
             AlertDialog(

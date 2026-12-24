@@ -57,3 +57,22 @@
 - 真机结果（13:35 截图）：填 key 后发送「你好」，显示「已完成，用时 3 秒」并有回复，未再出现 EACCES link 报错
 - 持久化确认（13:36 宝宝实测）：完全关闭 DSH-Mini 后重开，会话仍在 → 会话保存修复闭环
 - 遗留：调用 fs.link 的具体包未定位（按行为修复，非改源码）；「新建终端」仍禁用；浏览器跳转登录 SIGSEGV 未动
+
+## 21:16 根因定位（宝宝让 dsh 内的 AI 读日志+源码+子进程实测，我核对了代码证据）
+
+- **根因**：本机 NDK 编译的 node v24.24.0 中 `Intl.Segmenter.prototype.segment()` 必定 SIGSEGV（ICU 78.3；ASCII 也崩；构造器/resolvedOptions/DateTimeFormat/localeCompare 正常；与 platform 伪装无关）
+- **触发链**（代码逐行核对一致）：浏览器登录成功 → 拉账号 `/models`（trace 最后一条 13:06:23.933）→ `dsh-llm-deepseek/src/listing.ts` `badgeOf()` → `badgeText()` 第 121 行 `Array.from(GRAPHEMES.segment(text)).length` → 崩
+- **为什么填 key 不崩**：走 tierflow（llm-pi-ai），不拉账号模型列表 [推断，未直接验证]
+- **为什么没有 report**：线程定向的 SIGSEGV 不进 SignalInspector 的 sigwait [AI 推断，合理但未验证]
+- **证据链缺口**：`/models` 响应里「确实有带 badge 的模型条目」没有直接证据（`declared === undefined` 时提前返回，不会走到 segment）——靠时间紧邻推出，修复后登录一次即可闭环
+- **内核服务端用法**（全量 665 包 grep）：llm-deepseek / api-terminal-controller 两处真实调用，全部 `granularity: 'grapheme'`；experimental-inspector 里只是 MDN 兼容性数据表的文字；其余在 client-ui（浏览器侧，Chromium 自带 ICU，不受影响）
+
+## v59：字簇切分替换（21:40）
+
+- shim 内保留原生 `Intl.Segmenter` 构造器与 `resolvedOptions`，只把 `prototype.segment` 换成纯 JS 实现
+- grapheme 档按 UAX #29 主要规则实现（CRLF/旗帜/emoji 序列/韩文/virama/ZWJ/前置标记/组合标记）；与原生对比：手写 35 例全一致，随机 2 万条约 98% 一致（差异均为冷门文字随机拼接）；20 万字符 77ms
+- 踩坑两处：① `\uXXXX` 只认 4 位，超 BMP 码位须写 `\u{…}`（曾把 ASCII 圈进前置标记范围）；② 正则分支顺序决定回溯结果（virama 分支须排在 Extend 之前；`A|B` 接量词须加括号）
+- 同时移除运行态右上角「LOG」悬浮按钮（宝宝 21:17 要求；日志文件照常写入）
+- 沙箱无法复现原生崩溃，**真机验证是唯一闭环手段**：走浏览器登录不崩且账号正常显示 = 修复成立
+- 根治方向（未做）：重新交叉编译 node 修 ICU；验证命令 `node -e "new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment('abc')"` 不加载 shim 应退出 0
+- 另：dsh 内 AI 的沙箱报错与 v56 无关——内核在 Linux 上要 bubblewrap/Landlock，安卓都没有，内核拒绝无沙箱执行；ripgrep 为桌面二进制跑不起来；读文件失败原因未知
