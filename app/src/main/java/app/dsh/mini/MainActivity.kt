@@ -15,6 +15,9 @@ import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.foundation.layout.width
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -704,6 +707,9 @@ class MainActivity : ComponentActivity() {
         var showReinstallDialog by remember { mutableStateOf(false) }
         var showClearCredDialog by remember { mutableStateOf(false) }
         var showLogDialog by remember { mutableStateOf(false) }
+        // 二级页面：null = 设置首页（五个入口），否则为当前分类名
+        var section by remember { mutableStateOf<String?>(null) }
+        BackHandler(enabled = section != null) { section = null }
         var logTitle by remember { mutableStateOf("") }
         var logBody by remember { mutableStateOf("") }
 
@@ -752,11 +758,37 @@ class MainActivity : ComponentActivity() {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(10.dp))
-            // 标题：与首页一致——顶部水平居中、加粗、离顶一点间距
-            Text("设置", color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            // 标题行：首页居中显示"设置"；分类页左上角是返回箭头 + 分类名（与标题同一行高）
+            Box(Modifier.fillMaxWidth().height(28.dp)) {
+                if (section == null) {
+                    Text("设置", color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { section = null }
+                            .padding(end = 12.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ArrowIcon(left = true, color = fg, size = 18)
+                        Spacer(Modifier.width(8.dp))
+                        Text(section ?: "", color = fg, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
             Spacer(Modifier.height(28.dp))
 
-            SettingSection("通用", fg, sub) {
+            if (section == null) {
+                // 设置首页：五个入口，点整行进入对应分类页
+                for (name in listOf("通用", "权限", "运行时", "诊断", "关于")) {
+                    SettingRow(fg = fg, onClick = { section = name }) {
+                        Text(name, color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        ArrowIcon(left = false, color = sub, size = 14)
+                    }
+                }
+            } else {
+                if (section == "通用") SettingGroup {
                 SettingRow(fg = fg) {
                     Text("启动成功后自动进入 DSH 界面", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Switch(
@@ -770,7 +802,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            SettingSection("权限", fg, sub) {
+                if (section == "权限") SettingGroup {
                 // permTick 变化（从系统设置/授权弹窗返回）时重查，状态随之刷新
                 val tick = permTick
                 val notifOn = remember(tick) { notificationsGranted() }
@@ -787,7 +819,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            SettingSection("运行时", fg, sub) {
+                if (section == "运行时") SettingGroup {
                 SettingInfoRow(fg, sub, "Node 运行时", nodeVer)
                 SettingInfoRow(fg, sub, "Bash 运行时", bashVer)
                 SettingInfoRow(fg, sub, "DSH 内核", dshVer)
@@ -797,7 +829,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            SettingSection("诊断", fg, sub) {
+                if (section == "诊断") SettingGroup {
                 SettingRow(fg = fg, onClick = {
                     openLog("安装日志", listOf(
                         File(layout.tmpDir, "npm-install.log"),
@@ -817,10 +849,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            SettingSection("关于", fg, sub) {
+                if (section == "关于") SettingGroup {
                 SettingInfoRow(fg, sub, "应用版本", appVer)
                 SettingInfoRow(fg, sub, "上游", "@deepseek-ai/dsh (AGPL-3.0)")
-            }
+                }
+                }
         }
 
         if (showReinstallDialog) {
@@ -870,10 +903,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** 箭头图标（向左=返回，向右=进入）：Canvas 画两段线，不依赖图标库 */
     @Composable
-    private fun SettingSection(title: String, fg: Color, sub: Color, content: @Composable ColumnScope.() -> Unit) {
-        // fillMaxWidth 锁定左对齐，避免被父级居中影响
-        Text(title, color = sub, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 6.dp))
+    private fun ArrowIcon(left: Boolean, color: Color, size: Int = 14) {
+        Canvas(Modifier.size(size.dp)) {
+            val w = this.size.width
+            val h = this.size.height
+            val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val tipX = if (left) w * 0.3f else w * 0.7f
+            val tailX = if (left) w * 0.7f else w * 0.3f
+            val path = Path().apply {
+                moveTo(tailX, h * 0.15f)
+                lineTo(tipX, h * 0.5f)
+                lineTo(tailX, h * 0.85f)
+            }
+            drawPath(path, color, style = stroke)
+        }
+    }
+
+    /** 分类页里的设置项容器（分类名已在页头显示，不再重复标题） */
+    @Composable
+    private fun SettingGroup(content: @Composable ColumnScope.() -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
