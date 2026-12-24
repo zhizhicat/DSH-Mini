@@ -100,6 +100,17 @@ object EngineManager {
             }.onFailure {
                 appendLine("node --version: 失败 ${it.message}")
             }
+            // native 模块清单：登录式 SIGSEGV 嫌疑=懒加载的错平台 prebuild（bionic
+            // node 加载 glibc/musl .so 静默段错误），启动时扫一遍全部 .node/.so
+            runCatching {
+                val root = File(dshHome, "dsh")
+                appendLine("---- native 模块清单 ----")
+                root.walkTopDown()
+                    .filter { it.isFile && (it.name.endsWith(".node") || it.name.endsWith(".so")) }
+                    .take(200)
+                    .forEach { appendLine("  ${it.relativeTo(root)} (${it.length()}B)") }
+                appendLine("------------------------")
+            }
             appendLine("------------------------")
         }
         File(dshHome, "tmp/engine.log").appendText(header.toString())
