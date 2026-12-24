@@ -41,6 +41,7 @@ object EngineManager {
         nodeBin: File,
         bashBin: File,
         port: Int = 3080,
+        extraEnv: Map<String, String> = emptyMap(),
         onReady: (String) -> Unit,
         onExit: (Int) -> Unit,
     ): Result<Unit> = runCatching {
@@ -60,6 +61,7 @@ object EngineManager {
         ).apply {
             // stdout+stderr 合并：引擎正常运行日志在 stdout，只收 stderr 会近乎全空
             redirectErrorStream()
+            environment().putAll(extraEnv)
             environment()["DSH_HOME"] = dshHome.absolutePath
             environment()["PATH"] = "${bashBin.parentFile.absolutePath}:/system/bin:/system/xbin"
             // node 动态链接 NDK 的 libc++_shared.so，随 bundle 分发在 node/lib/

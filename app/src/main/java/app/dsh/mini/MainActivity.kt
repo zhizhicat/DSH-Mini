@@ -162,12 +162,25 @@ class MainActivity : ComponentActivity() {
         uiState = UiState.Starting
         lastError = null
         EngineService.start(this)
+        // 同行实证的安卓必配（dsh-Go PerformanceRules）：Node 默认堆按整机内存算，
+        // 大内存手机上堆上限巨大，引擎堆一涨就被系统杀——表现为"启动后自动退出"。
+        // 上限 = 总内存/4，夹在 512~2048 MiB；线程池照 libuv 默认 4。
+        val oldSpace = runCatching {
+            val mi = android.app.ActivityManager.MemoryInfo()
+            (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
+            ((mi.totalMem / 1024 / 1024 / 4) / 128 * 128).toInt().coerceIn(512, 2048)
+        }.getOrDefault(512)
+        val engineEnv = mapOf(
+            "NODE_OPTIONS" to "--max-old-space-size=$oldSpace",
+            "UV_THREADPOOL_SIZE" to "4",
+        )
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { RuntimeInstaller.extractNativeBinding(this@MainActivity, layout) }
             val r = EngineManager.start(
                 dshHome = layout.dshHome,
                 nodeBin = layout.nodeBin,
                 bashBin = layout.bashBin,
+                extraEnv = engineEnv,
                 onReady = { url ->
                     runOnUiThread {
                         engineUrl = url
@@ -178,11 +191,23 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         if (uiState == UiState.Running || uiState == UiState.Starting) {
                             uiState = UiState.IdleReady
-                            val errTail = runCatching {
-                                File(filesDir, "dsh/tmp/engine.log").readText().trim().takeLast(500)
+                            val tail = runCatching {
+                                File(filesDir, "dsh/tmp/engine.log").readText().trim()
                             }.getOrDefault("")
-                            lastError = "引擎已退出（code $code）" +
-                                (if (errTail.isNotEmpty()) "\n----\n$errTail" else "")
+                            val errTail = tail.takeLast(500)
+                            // 崩溃分类（轻量版，同 dsh-Go CrashClassifier）：给人话结论
+                            val verdict = when {
+                                tail.contains("Allocation failed - JavaScript heap out of memory") ->
+                                    "疑似 V8 堆内存耗尽（引擎被系统杀）"
+                                tail.lineSequence().any { it.startsWith("dsh: fatal") } ->
+                                    "内核致命错误（详见下方日志）"
+                                else -> null
+                            }
+                            lastError = listOfNotNull(
+                                "引擎已退出（code $code）",
+                                verdict,
+                                if (errTail.isNotEmpty()) "\n----\n$errTail" else null,
+                            ).joinToString("\n")
                         }
                     }
                 },
@@ -201,6 +226,15 @@ class MainActivity : ComponentActivity() {
         EngineService.stop(this)
         engineUrl = null
         uiState = UiState.IdleReady
+    }
+
+    /** 复制文本到剪贴板（日志取证用） */
+    private fun copyToClipboard(ctx: android.content.Context, label: String, text: String) {
+        runCatching {
+            val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+            android.widget.Toast.makeText(ctx, "已复制全文", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     /** 重装运行时：停引擎 → 回未安装态 → 后台删除运行时目录 */
@@ -374,7 +408,12 @@ class MainActivity : ComponentActivity() {
         if (showErrDialog && lastError != null) {
             AlertDialog(
                 onDismissRequest = { showErrDialog = false },
-                confirmButton = { TextButton(onClick = { showErrDialog = false }) { Text("关闭") } },
+                confirmButton = {
+                    Row {
+                        TextButton(onClick = { copyToClipboard(ctx, "异常详情", lastError ?: "") }) { Text("复制") }
+                        TextButton(onClick = { showErrDialog = false }) { Text("关闭") }
+                    }
+                },
                 title = { Text("异常详情") },
                 text = {
                     Text(
@@ -533,7 +572,12 @@ class MainActivity : ComponentActivity() {
         if (showLogDialog) {
             AlertDialog(
                 onDismissRequest = { showLogDialog = false },
-                confirmButton = { TextButton(onClick = { showLogDialog = false }) { Text("关闭") } },
+                confirmButton = {
+                    Row {
+                        TextButton(onClick = { copyToClipboard(ctx, logTitle, logBody) }) { Text("复制全文") }
+                        TextButton(onClick = { showLogDialog = false }) { Text("关闭") }
+                    }
+                },
                 title = { Text(logTitle) },
                 text = {
                     Text(
@@ -639,6 +683,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun WebScreen(url: String) {
+        val ctx = LocalContext.current
         var showLog by remember { mutableStateOf(false) }
         var logText by remember { mutableStateOf("") }
         val consoleErrors = remember { mutableListOf<String>() }
@@ -878,7 +923,12 @@ class MainActivity : ComponentActivity() {
         if (showLog) {
             AlertDialog(
                 onDismissRequest = { showLog = false },
-                confirmButton = { TextButton(onClick = { showLog = false }) { Text("关闭") } },
+                confirmButton = {
+                    Row {
+                        TextButton(onClick = { copyToClipboard(ctx, "引擎日志", logText) }) { Text("复制全文") }
+                        TextButton(onClick = { showLog = false }) { Text("关闭") }
+                    }
+                },
                 title = { Text("引擎日志") },
                 text = {
                     Text(
