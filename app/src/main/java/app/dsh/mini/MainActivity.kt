@@ -147,6 +147,7 @@ class MainActivity : ComponentActivity() {
     // 远程配置（版本清单与下载源）：启动先用缓存/内置，后台三路竞速拉新；origin 记录当前清单的来路（页面底部展示）
     private var appConfig by mutableStateOf<RuntimeConfig.Config?>(null)
     private var configOrigin by mutableStateOf("")
+    private var configChecking by mutableStateOf(false)
     // 各下载源的最近一次测速结果（源地址 → 毫秒，null = 不通），与配置里的源一一对应
     private var probeLatency by mutableStateOf<Map<String, Long?>>(emptyMap())
     private var probing by mutableStateOf(false)
@@ -314,19 +315,30 @@ class MainActivity : ComponentActivity() {
         configOrigin = if (cached != null) "使用上次缓存的版本清单，正在更新…" else "使用内置的默认版本清单，正在更新…"
     }
 
-    /** 三路竞速拉远程配置：成功则写缓存并替换当前清单；失败保留缓存/内置并在来路里说明 */
+    /**
+     * 检查配置版本并按需更新：先读几字节的版本小文件，远端不比本地新就不下载配置；
+     * 成功更新则写缓存并替换当前清单；失败保留缓存/内置并在来路里说明
+     */
     private fun refreshConfig() {
+        configChecking = true
         lifecycleScope.launch(Dispatchers.IO) {
             val vc = appVersionCode()
-            runCatching { RuntimeConfig.fetchRemote(vc) }
-                .onSuccess { (cfg, url) ->
-                    RuntimeConfig.saveCache(layout, cfg)
-                    appConfig = cfg
-                    configOrigin = "版本清单已从 ${RuntimeConfig.labelOf(url)} 更新"
+            val cached = RuntimeConfig.cached(layout, vc)
+            val local = cached ?: runCatching { RuntimeConfig.builtin(this@MainActivity, vc) }.getOrNull()
+            val r = RuntimeConfig.refresh(local, vc)
+            configOrigin = when (r) {
+                is RuntimeConfig.FetchResult.Updated -> {
+                    RuntimeConfig.saveCache(layout, r.text)
+                    appConfig = r.config
+                    "版本清单已从 ${RuntimeConfig.labelOf(r.url)} 更新到第 ${r.config.configVersion} 版"
                 }
-                .onFailure {
-                    configOrigin = if (RuntimeConfig.cached(layout, vc) != null) "版本清单更新失败，使用上次缓存的清单" else "版本清单更新失败，使用内置的默认清单"
-                }
+                is RuntimeConfig.FetchResult.UpToDate ->
+                    "版本清单已是最新（第 ${r.config.configVersion} 版${if (cached == null) "，内置" else ""}）"
+                is RuntimeConfig.FetchResult.Failed ->
+                    if (cached != null) "版本清单检查失败，使用上次缓存的清单（第 ${cached.configVersion} 版）"
+                    else "版本清单检查失败，使用内置的默认清单（第 ${local?.configVersion ?: 0} 版）"
+            }
+            configChecking = false
         }
     }
 
@@ -1158,9 +1170,9 @@ class MainActivity : ComponentActivity() {
                         }
                         Spacer(Modifier.height(12.dp))
                         SettingGroup {
-                            SettingRow(fg = fg, onClick = { refreshConfig() }) {
+                            SettingRow(fg = fg, onClick = { if (!configChecking) refreshConfig() }) {
                                 Text("立即更新版本清单", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                                ArrowIcon(left = false, color = sub, size = 14)
+                                Text(if (configChecking) "检查中…" else "", color = sub, fontSize = 12.sp)
                             }
                         }
                         Text(configOrigin, color = sub, fontSize = 12.sp, modifier = Modifier.fillMaxWidth())
