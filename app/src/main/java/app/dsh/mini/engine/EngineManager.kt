@@ -42,6 +42,7 @@ object EngineManager {
         bashBin: File,
         port: Int = 3080,
         extraEnv: Map<String, String> = emptyMap(),
+        nodeArgs: List<String> = emptyList(),
         onReady: (String) -> Unit,
         onExit: (Int) -> Unit,
     ): Result<Unit> = runCatching {
@@ -54,6 +55,8 @@ object EngineManager {
         readyUrl = null
         val pb = ProcessBuilder(
             nodeBin.absolutePath,
+            // 堆上限等引擎选项直接进 argv（DSH-Android 实证：安卓上 NODE_OPTIONS 不保证生效）
+            *nodeArgs.toTypedArray(),
             kernelBin.absolutePath,
             "--profile", "web",
             "--no-open",

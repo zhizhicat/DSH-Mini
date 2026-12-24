@@ -170,10 +170,25 @@ class MainActivity : ComponentActivity() {
             (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
             ((mi.totalMem / 1024 / 1024 / 4) / 128 * 128).toInt().coerceIn(512, 2048)
         }.getOrDefault(512)
-        val engineEnv = mapOf(
-            "NODE_OPTIONS" to "--max-old-space-size=$oldSpace",
+        val engineEnv = mutableMapOf(
             "UV_THREADPOOL_SIZE" to "4",
         )
+        // CA 信任库（DSH-Android 实证）：引擎 Node 自带的 OpenSSL 在安卓上无 CA 列表
+        //（Linux 路径 /etc/tls/cert.pem 不存在），合并系统 CA 后用双变量指过去
+        runCatching {
+            val dir = File("/system/etc/security/cacerts")
+            if (dir.isDirectory) {
+                val out = File(layout.dshHome, "tmp/cacert.pem")
+                out.parentFile?.mkdirs()
+                out.bufferedWriter().use { w ->
+                    dir.listFiles()?.sortedBy { it.name }?.forEach { f ->
+                        w.append(f.readText()); w.append("\n")
+                    }
+                }
+                engineEnv["SSL_CERT_FILE"] = out.absolutePath
+                engineEnv["NODE_EXTRA_CA_CERTS"] = out.absolutePath
+            }
+        }
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { RuntimeInstaller.extractNativeBinding(this@MainActivity, layout) }
             val r = EngineManager.start(
@@ -181,6 +196,7 @@ class MainActivity : ComponentActivity() {
                 nodeBin = layout.nodeBin,
                 bashBin = layout.bashBin,
                 extraEnv = engineEnv,
+                nodeArgs = listOf("--max-old-space-size=$oldSpace"),
                 onReady = { url ->
                     runOnUiThread {
                         engineUrl = url
@@ -239,13 +255,16 @@ class MainActivity : ComponentActivity() {
         engineUrl = null
         lastError = null
         lifecycleScope.launch(Dispatchers.IO) {
-            // HOME=dshHome，内核凭据固定在 HOME/.dsh/.credentials.yaml（上游 #10082 证实）
-            val cred = File(layout.dshHome, ".dsh/.credentials.yaml")
-            if (cred.exists()) cred.delete()
+            // harness home = DSH_HOME（= dshHome），凭据在其根目录；walk 兜底覆盖
+            // 旧版残留（~/.dsh 子目录）与一切 .credentials.yaml，避免删错位置
+            var removed = 0
+            layout.dshHome.walkTopDown().forEach { f ->
+                if (f.name == ".credentials.yaml" && f.isFile) { if (f.delete()) removed++ }
+            }
             withContext(Dispatchers.Main) {
                 android.widget.Toast.makeText(
                     this@MainActivity,
-                    "已清除账号凭据，引擎下次启动为未登录状态",
+                    if (removed > 0) "已清除账号凭据，引擎下次启动为未登录状态" else "未发现账号凭据",
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
             }
