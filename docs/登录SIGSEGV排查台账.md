@@ -103,4 +103,6 @@
 - 根因：**未定位**。可疑 configure 项有 `bash_cv_dev_fd=whacky`、`bash_cv_job_control_missing=present` 等，均无证据 [假设]；沙箱无法跑 bionic 二进制，无法本地复现
 - 模式观察：bash 自旋与 node ICU 崩溃**都是我们用 NDK r30 自编的 bionic 产物**，而采用现成预编译二进制的两个同类项目均无此二问题 [事实]；是否由 NDK r30 工具链引起 [假设，未验证]
 - 方案：A 临时绕行（让内核改用 /system/bin/sh 或只在命令里用外部命令）；B 根治=换用 Termux 官方源的 bash 包（与 node 同一路线，可一并处理）；C 自修编译配置（根因未知，需多轮真机试错，不建议）
+- 21:50 补查 DSH Mobile 的 bash（宝宝记忆为其自编）：**arm64 手机上用的是 Termux 官方 bootstrap 自带的 `usr/bin/bash`，不是自编**——bootstrap 取自 `github.com/termux/termux-packages/releases/download/bootstrap-2026.09.20-r1+apt.android-7/bootstrap-aarch64.zip`（`scripts/source-build/prepare-termux-bootstrap.py:21`），其余包取自 `packages.termux.dev/apt/termux-main`（`scripts/build-snapshot-arm64.mjs:10`），`scripts/check-snapshot-packages.mjs:84` 仅校验 `usr/bin/bash` 存在。它自编的是 **x86_64** 线（`scripts/source-build/bionilux/`：Debian glibc 2.41 + node v24.22.0 的 glibc guest，供模拟器/x86_64 设备），与 arm64 手机无关 [事实：源码]
+- 与我们的差异：我们的 bash=NDK r30 自编 5.3.20、bionic 动态链接、`--without-bash-malloc --disable-nls --disable-multibyte` + Termux 缓存变量；DSH Mobile=Termux 社区用 termux-packages 配方编译的 bash（配方细节未查）
 - 另：dsh 内 AI 的沙箱报错与 v56 无关——内核在 Linux 上要 bubblewrap/Landlock，安卓都没有，内核拒绝无沙箱执行；ripgrep 为桌面二进制跑不起来；读文件失败原因未知
