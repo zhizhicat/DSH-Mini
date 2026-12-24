@@ -105,6 +105,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -542,6 +543,12 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // 底栏收起状态（提前到这里声明：网页层要用它决定底部留白）
+        var barShrunk by remember { mutableStateOf(false) }
+        var barHidden by remember { mutableStateOf(false) }
+        // DSH 页网页始终铺满整屏（留白不恢复）：底栏层级高于网页层，展开时直接盖在网页上
+        val webInset by animateDpAsState(if (page == 1) 0.dp else 68.dp, tween(320), label = "webInset")
+
         Box(Modifier.fillMaxSize().background(bg)) {
         // DSH WebView 常驻层：不随页签切换销毁重建（切走仅隐藏，回来原样恢复，
         // 避免 WebUI 每次进入都重载刷新）。层随引擎生命周期存在。
@@ -550,7 +557,7 @@ class MainActivity : ComponentActivity() {
                 Modifier.fillMaxSize()
                     .zIndex(if (page == 1) 1f else 0f)
                     .alpha(if (page == 1) 1f else 0f),
-            ) { WebScreen(engineUrl!!) }
+            ) { WebScreen(engineUrl!!, webInset) }
         }
         when (page) {
             2 -> Box(Modifier.fillMaxSize().zIndex(1f)) { SettingsPage(dark) }
@@ -703,8 +710,6 @@ class MainActivity : ComponentActivity() {
 
         // 底部导航：胶囊容器居中，四按钮等距，左右间隔严格对称（zIndex 压过常驻 WebView 层）
         // 隐藏底栏动效分两段：① 两侧向内收拢，在中间收成圆环 ② 圆环向左滑动停靠；点圆环反向恢复
-        var barShrunk by remember { mutableStateOf(false) }
-        var barHidden by remember { mutableStateOf(false) }
         var barFullW by remember { mutableStateOf(0) }   // 未收起时的自然宽度（px）
         var barH by remember { mutableStateOf(0) }        // 容器高度（px），圆环直径取它
         // 两段动效用可取消的任务接力：动画中途点击不会被旧的延时覆盖掉
@@ -721,6 +726,10 @@ class MainActivity : ComponentActivity() {
             barJob?.cancel()
             barHidden = false                                                    // 先滑回中间
             barJob = barScope.launch { delay(360); barShrunk = false }          // 再展开
+        }
+        // 进入 DSH 页自动收起底栏（网页铺满）；离开 DSH 页自动展开
+        LaunchedEffect(page) {
+            if (page == 1) hideBar() else showBar()
         }
         val screenW = LocalConfiguration.current.screenWidthDp
         val density = LocalDensity.current
@@ -1228,7 +1237,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun WebScreen(url: String) {
+    private fun WebScreen(url: String, bottomInset: Dp) {
         val ctx = LocalContext.current
         // 弹窗配色跟随应用主题
         val dark = appIsDark()
@@ -1462,7 +1471,7 @@ class MainActivity : ComponentActivity() {
                     ))
                 }
             },
-            modifier = Modifier.fillMaxSize().padding(bottom = 68.dp),
+            modifier = Modifier.fillMaxSize().padding(bottom = bottomInset),
             // 只在页面不在目标地址时加载：Compose 重组时反复 loadUrl 会把
             // dsh 界面重置回 "Loading plugins…" 加载画面（v15 黑屏卡死的根源）
             update = { _ ->
