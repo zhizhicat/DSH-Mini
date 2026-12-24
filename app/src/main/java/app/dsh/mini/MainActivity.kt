@@ -35,8 +35,17 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
@@ -70,6 +79,7 @@ import app.dsh.mini.engine.EngineService
 import app.dsh.mini.engine.RuntimeInstaller
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -125,6 +135,16 @@ class MainActivity : ComponentActivity() {
                     uiState = UiState.NotInstalled
                     lastError = r.exceptionOrNull()?.message ?: "安装失败"
                 }
+            }
+        }
+        // npm install 段无真实进度信号（--loglevel error 不输出进度）：
+        // 从 60% 起按时间渐近爬向 95%，完成时由 install 回调精确置 100%
+        lifecycleScope.launch(Dispatchers.Main) {
+            while (uiState == UiState.Installing) {
+                if (stage.startsWith("安装 DSH 内核") && progress < 0.95f) {
+                    progress += (0.95f - progress) * 0.02f
+                }
+                delay(150)
             }
         }
     }
@@ -221,6 +241,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             else -> {
+        var showErrDialog by remember { mutableStateOf(false) }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -229,101 +250,132 @@ class MainActivity : ComponentActivity() {
                 .navigationBarsPadding()
                 .padding(20.dp)
                 .padding(bottom = 96.dp),
-            verticalArrangement = Arrangement.Top
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 兼容写法：卡高 = 屏幕剩余高度的 26%，随任何设备的可用空间等比缩放
-            BoxWithConstraints(
-                modifier = Modifier.fillMaxWidth()
-            ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(maxHeight * 0.26f)
-                    .background(card, RoundedCornerShape(16.dp))
-                    .padding(20.dp)
-            ) {
-                Column {
-                    Text(
-                        "引擎状态",
-                        color = fg,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        textAlign = TextAlign.Center
+            Spacer(Modifier.height(10.dp))
+            // 标题：顶部水平居中、加粗、离顶部留一点间距
+            Text("首页", color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            // 环+按钮组整体偏上：标题下方间距明显但不突兀
+            Spacer(Modifier.height(26.dp))
+
+            val ringBg = if (dark) Color(0xFF26282C) else Color(0xFFE3E3E3)
+            val okColor = Color(0xFF61AB83)
+            val badColor = Color(0xFFE0524D)
+            val runColor = Color(0xFF5C7C99)
+
+            // 环心主文本 / 副文本（安装中为灰色小字百分比）/ 环颜色
+            val ringLabel = when (uiState) {
+                UiState.NotInstalled -> "未安装"
+                UiState.Installing -> "安装中"
+                UiState.Starting -> "启动中"
+                UiState.Running -> "运行中"
+                else -> if (lastError != null) "异常" else "未启动"
+            }
+            val ringSub: String? = if (uiState == UiState.Installing) "${(progress * 100).toInt()}%" else null
+            val ringColor = when (uiState) {
+                UiState.NotInstalled -> ringBg
+                UiState.Installing -> runColor
+                UiState.Starting, UiState.Running -> okColor
+                else -> if (lastError != null) badColor else okColor
+            }
+
+            // 状态圆环：120dp，环厚 10dp
+            val spin = rememberInfiniteTransition(label = "spin").animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
+                label = "spinAngle",
+            )
+            Box(contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(120.dp)) {
+                    val strokeW = 10.dp.toPx()
+                    val topLeft = Offset(strokeW / 2, strokeW / 2)
+                    val arcSize = Size(size.width - strokeW, size.height - strokeW)
+                    // 底环
+                    drawArc(
+                        ringBg, 0f, 360f, false, topLeft, arcSize,
+                        style = Stroke(strokeW, cap = StrokeCap.Round),
                     )
-                    // 运行时状态两行：标签白、状态值红绿；垂直居中、靠左留边距
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        val ok = Color(0xFF61AB83)
-                        val bad = Color(0xFFE0524D)
-                        val nodeReady = layout.nodeBin.isFile && layout.npmCli.isFile
-                        val dshReady = layout.kernelBin.isFile
-                        Text(
-                            buildAnnotatedString {
-                                withStyle(SpanStyle(color = fg)) { append("Node运行时：") }
-                                withStyle(SpanStyle(color = if (nodeReady) ok else bad)) { append(if (nodeReady) "正常" else "未安装") }
-                            },
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(start = 6.dp)
+                    when {
+                        // 安装中：弧随真实进度填充
+                        uiState == UiState.Installing -> drawArc(
+                            ringColor, -90f, 360f * progress.coerceIn(0f, 1f), false, topLeft, arcSize,
+                            style = Stroke(strokeW, cap = StrokeCap.Round),
                         )
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            buildAnnotatedString {
-                                withStyle(SpanStyle(color = fg)) { append("DSH运行时：") }
-                                withStyle(SpanStyle(color = if (dshReady) ok else bad)) { append(if (dshReady) "正常" else "未安装") }
-                            },
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(start = 6.dp)
+                        // 启动中：旋转弧
+                        uiState == UiState.Starting -> rotate(spin.value) {
+                            drawArc(
+                                okColor, -90f, 90f, false, topLeft, arcSize,
+                                style = Stroke(strokeW, cap = StrokeCap.Round),
+                            )
+                        }
+                        // 其余静态色环（未安装为空灰环）
+                        uiState != UiState.NotInstalled -> drawArc(
+                            ringColor, 0f, 360f, false, topLeft, arcSize,
+                            style = Stroke(strokeW, cap = StrokeCap.Round),
                         )
                     }
-                    if (uiState == UiState.Installing) {
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = fg,
-                            trackColor = card,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text("安装中 · $stage（${(progress * 100).toInt()}%）", color = sub, fontSize = 12.sp)
-                    }
-                    if (lastError != null) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(lastError!!, color = sub, fontSize = 12.sp)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(ringLabel, color = fg, fontSize = 15.sp)
+                    if (ringSub != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(ringSub, color = sub, fontSize = 12.sp)
                     }
                 }
             }
+
+            // 异常时环下小字提示，点击看详情
+            if (lastError != null && uiState != UiState.Installing && uiState != UiState.Starting) {
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    lastError!!.lineSequence().firstOrNull() ?: "",
+                    color = sub,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth(0.86f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showErrDialog = true },
+                )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(22.dp))
 
-            val primary: Pair<String, () -> Unit>? = when (uiState) {
+            val primary: Pair<String, () -> Unit> = when (uiState) {
                 UiState.NotInstalled -> "安装运行时" to { installRuntime() }
                 UiState.IdleReady -> "启动引擎" to { startEngine() }
                 UiState.Running -> "关闭引擎" to { stopEngine() }
-                else -> null
+                UiState.Installing -> "安装运行时" to { }
+                UiState.Starting -> "启动引擎" to { }
             }
-            if (primary != null) {
-                Button(
-                    onClick = { primary.second() },
-                    enabled = uiState != UiState.Installing && uiState != UiState.Starting,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = btnBg,
-                        contentColor = btnFg,
-                    ),
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .fillMaxWidth(2f / 3f)
-                ) {
-                    Text(primary.first, fontSize = 15.sp)
-                }
+            Button(
+                onClick = { primary.second() },
+                enabled = uiState != UiState.Installing && uiState != UiState.Starting,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = btnBg,
+                    contentColor = btnFg,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth(2f / 3f)
+            ) {
+                Text(primary.first, fontSize = 15.sp)
             }
-
+        }
+        if (showErrDialog && lastError != null) {
+            AlertDialog(
+                onDismissRequest = { showErrDialog = false },
+                confirmButton = { TextButton(onClick = { showErrDialog = false }) { Text("关闭") } },
+                title = { Text("异常详情") },
+                text = {
+                    Text(
+                        lastError!!,
+                        fontSize = 11.sp,
+                        modifier = Modifier.verticalScroll(rememberScrollState()).height(320.dp),
+                    )
+                },
+            )
         }
         }
         }

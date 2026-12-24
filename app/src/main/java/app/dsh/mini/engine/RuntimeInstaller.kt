@@ -4,6 +4,7 @@ import android.content.Context
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.GZIPInputStream
@@ -82,9 +83,9 @@ object RuntimeInstaller {
             if (!ok) throw (lastErr ?: IllegalStateException("all download sources failed"))
 
             onStage("解压运行时")
-            extractTarGz(bundleTar, l.dshHome) { count ->
-                onStage("解压运行时（$count 个文件）")
-            }
+            extractTarGz(bundleTar, l.dshHome,
+                { frac -> onProgress(0.45 + frac * 0.15) },
+                { count -> onStage("解压运行时（$count 个文件）") })
             bundleTar.delete()
             // 可执行权限只补真正需要的二进制，避免逐文件 fork
             for (bin in listOf(l.nodeBin, File(l.dshHome, "node/bin/corepack"))) {
@@ -92,7 +93,6 @@ object RuntimeInstaller {
                     ProcessBuilder("chmod", "0755", bin.absolutePath).start().waitFor()
                 }
             }
-            onProgress(0.55)
 
             onStage("安装 DSH 内核")
             // 清空上次安装的日志，避免 append 模式累积旧错误混淆诊断
@@ -160,10 +160,38 @@ object RuntimeInstaller {
         conn.disconnect()
     }
 
-    private fun extractTarGz(tarGz: File, dest: File, onCount: (Int) -> Unit = {}) {
-        GZIPInputStream(BufferedInputStream(tarGz.inputStream(), 131072), 131072).use { gzip ->
+    /**
+     * 计数包装流：统计底层已消费的字节数，供解压进度按压缩字节占比估算。
+     * GZIPInputStream 只通过 read() 消费底层流，无需覆写 skip/available。
+     */
+    private class CountingInputStream(input: InputStream) : InputStream() {
+        var count = 0L
+            private set
+        private val inner = input
+        override fun read(): Int {
+            val r = inner.read()
+            if (r >= 0) count++
+            return r
+        }
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val r = inner.read(b, off, len)
+            if (r > 0) count += r
+            return r
+        }
+        override fun close() = inner.close()
+    }
+
+    private fun extractTarGz(
+        tarGz: File, dest: File,
+        onFraction: (Double) -> Unit = {},
+        onCount: (Int) -> Unit = {},
+    ) {
+        val total = tarGz.length().coerceAtLeast(1)
+        val counted = CountingInputStream(BufferedInputStream(tarGz.inputStream(), 131072))
+        GZIPInputStream(counted, 131072).use { gzip ->
             TarArchiveInputStream(gzip).use { tar ->
                 var count = 0
+                var lastFrac = -1.0
                 while (true) {
                     val entry = tar.nextTarEntry ?: break
                     val outFile = File(dest, entry.name)
@@ -174,8 +202,15 @@ object RuntimeInstaller {
                     outFile.parentFile?.mkdirs()
                     FileOutputStream(outFile).use { tar.copyTo(it) }
                     count++
+                    // 每消费约 0.5% 的压缩字节上报一次，避免过频重组
+                    val frac = counted.count.toDouble() / total
+                    if (frac - lastFrac > 0.005) {
+                        lastFrac = frac
+                        onFraction(frac.coerceIn(0.0, 1.0))
+                    }
                     if (count % 100 == 0) onCount(count)
                 }
+                onFraction(1.0)
                 onCount(count)
             }
         }
