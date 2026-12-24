@@ -198,7 +198,11 @@ class MainActivity : ComponentActivity() {
                             // 崩溃分类（轻量版，同 dsh-Go CrashClassifier）：给人话结论
                             val verdict = when {
                                 tail.contains("Allocation failed - JavaScript heap out of memory") ->
-                                    "疑似 V8 堆内存耗尽（引擎被系统杀）"
+                                    "V8 堆内存耗尽（OOM）"
+                                code == 139 ->
+                                    // SIGSEGV：无 JS 报错栈的原生崩溃。常见于内存耗尽（malloc
+                                    // 失败未检查）或内核原生模块崩溃，与登录态插件内存压力相关
+                                    "原生段错误（SIGSEGV）——多为内存耗尽；若在登录 DeepSeek 账号后出现，可在 设置→诊断 清除账号凭据验证"
                                 tail.lineSequence().any { it.startsWith("dsh: fatal") } ->
                                     "内核致命错误（详见下方日志）"
                                 else -> null
@@ -226,6 +230,26 @@ class MainActivity : ComponentActivity() {
         EngineService.stop(this)
         engineUrl = null
         uiState = UiState.IdleReady
+    }
+
+    /** 清除 DeepSeek 账号凭据（grant）：停引擎后删除 ~/.dsh/.credentials.yaml */
+    private fun clearAccountCredentials() {
+        EngineManager.stop()
+        EngineService.stop(this)
+        engineUrl = null
+        lastError = null
+        lifecycleScope.launch(Dispatchers.IO) {
+            // HOME=dshHome，内核凭据固定在 HOME/.dsh/.credentials.yaml（上游 #10082 证实）
+            val cred = File(layout.dshHome, ".dsh/.credentials.yaml")
+            if (cred.exists()) cred.delete()
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(
+                    this@MainActivity,
+                    "已清除账号凭据，引擎下次启动为未登录状态",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
     }
 
     /** 复制文本到剪贴板（日志取证用） */
@@ -468,6 +492,7 @@ class MainActivity : ComponentActivity() {
 
         val prefs = remember { ctx.getSharedPreferences("dsh_settings", MODE_PRIVATE) }
         var showReinstallDialog by remember { mutableStateOf(false) }
+        var showClearCredDialog by remember { mutableStateOf(false) }
         var showLogDialog by remember { mutableStateOf(false) }
         var logTitle by remember { mutableStateOf("") }
         var logBody by remember { mutableStateOf("") }
@@ -548,6 +573,10 @@ class MainActivity : ComponentActivity() {
                 }) {
                     Text("引擎日志", color = fg, fontSize = 14.sp)
                 }
+                SettingRow(fg = fg, onClick = { showClearCredDialog = true }) {
+                    Text("清除账号凭据", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text("退出 DeepSeek 登录", color = sub, fontSize = 12.sp)
+                }
             }
 
             SettingSection("关于", fg, sub) {
@@ -566,6 +595,19 @@ class MainActivity : ComponentActivity() {
                 },
                 dismissButton = {
                     TextButton(onClick = { showReinstallDialog = false }) { Text("取消") }
+                },
+            )
+        }
+        if (showClearCredDialog) {
+            AlertDialog(
+                onDismissRequest = { showClearCredDialog = false },
+                title = { Text("清除账号凭据") },
+                text = { Text("将停止引擎并删除 DeepSeek 登录凭据（相当于退出登录）。清除后可重新登录，继续吗？") },
+                confirmButton = {
+                    TextButton(onClick = { showClearCredDialog = false; clearAccountCredentials() }) { Text("清除") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showClearCredDialog = false }) { Text("取消") }
                 },
             )
         }
