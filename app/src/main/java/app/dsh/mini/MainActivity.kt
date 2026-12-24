@@ -74,6 +74,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -665,11 +666,14 @@ class MainActivity : ComponentActivity() {
         }
         if (showErrDialog && lastError != null) {
             AlertDialog(
+                containerColor = bg,
+                titleContentColor = fg,
+                textContentColor = fg,
                 onDismissRequest = { showErrDialog = false },
                 confirmButton = {
                     Row {
-                        TextButton(onClick = { copyToClipboard(ctx, "报错链路", lastError ?: "") }) { Text("复制") }
-                        TextButton(onClick = { showErrDialog = false }) { Text("关闭") }
+                        TextButton(onClick = { copyToClipboard(ctx, "报错链路", lastError ?: "") }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("复制") }
+                        TextButton(onClick = { showErrDialog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("关闭") }
                     }
                 },
                 title = { Text("报错链路") },
@@ -898,6 +902,9 @@ class MainActivity : ComponentActivity() {
 
         if (showThemeDialog) {
             AlertDialog(
+                containerColor = bg,
+                titleContentColor = fg,
+                textContentColor = fg,
                 onDismissRequest = { showThemeDialog = false },
                 title = { Text("主题设置") },
                 text = {
@@ -915,7 +922,10 @@ class MainActivity : ComponentActivity() {
                                     .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                RadioButton(selected = themeMode == mode, onClick = {
+                                RadioButton(
+                                    selected = themeMode == mode,
+                                    colors = RadioButtonDefaults.colors(selectedColor = fg, unselectedColor = sub),
+                                    onClick = {
                                     themeMode = mode
                                     prefs.edit().putString("theme_mode", mode).apply()
                                     showThemeDialog = false
@@ -927,43 +937,52 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { showThemeDialog = false }) { Text("关闭") }
+                    TextButton(onClick = { showThemeDialog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("关闭") }
                 },
             )
         }
         if (showReinstallDialog) {
             AlertDialog(
+                containerColor = bg,
+                titleContentColor = fg,
+                textContentColor = fg,
                 onDismissRequest = { showReinstallDialog = false },
                 title = { Text("卸载运行时") },
                 text = { Text("将停止引擎并删除已安装的运行时与内核。卸载后可重新安装，继续吗？") },
                 confirmButton = {
-                    TextButton(onClick = { showReinstallDialog = false; uninstallRuntime() }) { Text("卸载") }
+                    TextButton(onClick = { showReinstallDialog = false; uninstallRuntime() }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("卸载") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showReinstallDialog = false }) { Text("取消") }
+                    TextButton(onClick = { showReinstallDialog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("取消") }
                 },
             )
         }
         if (showClearCredDialog) {
             AlertDialog(
+                containerColor = bg,
+                titleContentColor = fg,
+                textContentColor = fg,
                 onDismissRequest = { showClearCredDialog = false },
                 title = { Text("清除账号凭据") },
                 text = { Text("将停止引擎并删除 DeepSeek 登录凭据（相当于退出登录）。清除后可重新登录，继续吗？") },
                 confirmButton = {
-                    TextButton(onClick = { showClearCredDialog = false; clearAccountCredentials() }) { Text("清除") }
+                    TextButton(onClick = { showClearCredDialog = false; clearAccountCredentials() }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("清除") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showClearCredDialog = false }) { Text("取消") }
+                    TextButton(onClick = { showClearCredDialog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("取消") }
                 },
             )
         }
         if (showLogDialog) {
             AlertDialog(
+                containerColor = bg,
+                titleContentColor = fg,
+                textContentColor = fg,
                 onDismissRequest = { showLogDialog = false },
                 confirmButton = {
                     Row {
-                        TextButton(onClick = { copyToClipboard(ctx, logTitle, logBody) }) { Text("复制全文") }
-                        TextButton(onClick = { showLogDialog = false }) { Text("关闭") }
+                        TextButton(onClick = { copyToClipboard(ctx, logTitle, logBody) }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("复制全文") }
+                        TextButton(onClick = { showLogDialog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("关闭") }
                     }
                 },
                 title = { Text(logTitle) },
@@ -1109,6 +1128,10 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun WebScreen(url: String) {
         val ctx = LocalContext.current
+        // 弹窗配色跟随应用主题
+        val dark = appIsDark()
+        val bg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
+        val fg = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
         var showLog by remember { mutableStateOf(false) }
         var logText by remember { mutableStateOf("") }
         val consoleErrors = remember { mutableListOf<String>() }
@@ -1360,11 +1383,14 @@ class MainActivity : ComponentActivity() {
         }
         if (showLog) {
             AlertDialog(
+                containerColor = bg,
+                titleContentColor = fg,
+                textContentColor = fg,
                 onDismissRequest = { showLog = false },
                 confirmButton = {
                     Row {
-                        TextButton(onClick = { copyToClipboard(ctx, "引擎日志", logText) }) { Text("复制全文") }
-                        TextButton(onClick = { showLog = false }) { Text("关闭") }
+                        TextButton(onClick = { copyToClipboard(ctx, "引擎日志", logText) }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("复制全文") }
+                        TextButton(onClick = { showLog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("关闭") }
                     }
                 },
                 title = { Text("引擎日志") },
