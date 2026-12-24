@@ -70,6 +70,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -791,14 +793,24 @@ class MainActivity : ComponentActivity() {
                 if (section == "通用") SettingGroup {
                 SettingRow(fg = fg) {
                     Text("启动成功后自动进入 DSH 界面", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = autoEnter,
-                        onCheckedChange = {
-                            autoEnter = it
-                            prefs.edit().putBoolean("auto_enter_dsh", it).apply()
-                        },
-                        colors = SwitchDefaults.colors(checkedTrackColor = fg),
-                    )
+                    // 开关配色：轨道始终是灰色（黑底/白底各一档），开启=圆钮在右且为绿色，关闭=圆钮在左且为白色。
+                    // 取消开关自带的最小点击区域，避免把这一行撑得比其他页的卡片高
+                    val track = if (isSystemInDarkTheme()) Color(0xFF39393D) else Color(0xFFD1D1D6)
+                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                        Switch(
+                            checked = autoEnter,
+                            onCheckedChange = {
+                                autoEnter = it
+                                prefs.edit().putBoolean("auto_enter_dsh", it).apply()
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = track,
+                                uncheckedTrackColor = track,
+                                checkedThumbColor = Color(0xFF34C759),
+                                uncheckedThumbColor = Color(0xFFFFFFFF),
+                            ),
+                        )
+                    }
                 }
             }
 
