@@ -540,24 +540,27 @@ class MainActivity : ComponentActivity() {
         // 这样首页↔设置直接相邻切换，中间不会露出 DSH 页
         val pageDensity = LocalDensity.current
         val pageStripW = LocalConfiguration.current.screenWidthDp
-        val pageX = remember { List(3) { Animatable(0f) } }          // 各页横向偏移（px）
-        var prevPage by remember { mutableIntStateOf(0) }
+        val pageWpx = with(pageDensity) { pageStripW.dp.toPx() }
+        val pageX = remember { List(3) { Animatable(it * pageWpx) } }          // 各页横向偏移（px），初始按序号排在右侧屏幕外
+        // 每次点击都按三个页面的「实际位置」重新安排，不依赖「上一次切到哪」的记录——
+        // 快速连点时某次切换可能还没执行就被下一次点击取消，靠记录会漏掉停在半路的页面
         LaunchedEffect(page) {
-            val a = prevPage
-            if (a != page) {
-                val b = page
-                val w = with(pageDensity) { pageStripW.dp.toPx() }
-                val dir = if (b > a) 1f else -1f                         // 新页从哪侧来
-                prevPage = b
-                pageX[b].snapTo(dir * w)                                // 新页先放到屏幕外（看不见，瞬移无感）
-                coroutineScope {
-                    for (p in 0..2) if (p != b) {
-                        // 旧页滑走；被中途打断、停在屏幕内的页也按自己的序号退到该在的一侧
-                        if (p == a || kotlin.math.abs(pageX[p].value) < w) {
-                            launch { pageX[p].animateTo(if (p < b) -w else w, tween(250, easing = FastOutSlowInEasing)) }
-                        }
+            // 旧页 = 除新页外离屏幕最近的一页（三页都在屏幕外时结果不影响画面）
+            val a = (0..2).filter { it != page }.minByOrNull { kotlin.math.abs(pageX[it].value) }!!
+            val dir = if (page > a) 1f else -1f                                  // 新页从哪侧来
+            val from = pageX[page].value
+            // 新页不在来向一侧（或在更远处）→ 先瞬移到屏幕外（看不见，无感）
+            if (from * dir < 0f || kotlin.math.abs(from) > pageWpx) pageX[page].snapTo(dir * pageWpx)
+            coroutineScope {
+                for (p in 0..2) {
+                    val pos = pageX[p].value
+                    val target = when {
+                        p == page -> 0f
+                        p == a && kotlin.math.abs(pos) < pageWpx -> -dir * pageWpx       // 正在离场的旧页
+                        kotlin.math.abs(pos) >= pageWpx -> pos                            // 已在屏幕外：原地不动
+                        else -> if (pos < 0f) -pageWpx else pageWpx                      // 被打断停在屏幕内的页：就近退出
                     }
-                    launch { pageX[b].animateTo(0f, tween(250, easing = FastOutSlowInEasing)) }
+                    if (target != pos) launch { pageX[p].animateTo(target, tween(250, easing = FastOutSlowInEasing)) }
                 }
             }
         }
