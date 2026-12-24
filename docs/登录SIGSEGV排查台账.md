@@ -133,3 +133,11 @@
 - 应用改动：`BUNDLE_TAG=runtime-v0.0.2`；`needsBundleUpgrade()`（manifest 无该 bundle 标签）→ MainActivity 启动时 `upgradeRuntime()` 只重下并解压运行时包、不重装内核；诊断头新增不加载 shim 的 `Intl.Segmenter` 子进程探针（exit 0=原生可用；139=仍崩）；版本 0.0.1-61
 - **未验证（需真机）**：① 升级路径（下载 39MB、解压覆盖、manifest 写入）；② Termux node 能否加载 9 个库并启动内核（`node --version` 行）；③ `Intl.Segmenter 探针` 是否 exit 0——若是，下一版撤除 shim 中的纯 JS 替代；④ 登录、会话保存、`require_builtin.node` 等 NDK r30 编译的原生模块与 Termux libc++ 混用是否正常；⑤ 中文/日期显示是否改善
 - 回退：manifest 删去 `bundle` 行不会回退（会再次升级）；真回退=改 `BUNDLE_TAG` 为 v0.0.1 重打包，或手机上「重装运行时」后装回 v60 APK
+- 23:00 宝宝反馈 v61「没问题」，并指示撤除字簇切分替代 [事实：宝宝口头]
+
+## 23:02 v62：撤除 Intl.Segmenter 的纯 JS 替代
+
+- 改动仅 `android-compat-shim.cjs`：删除 v59 的 `Intl.Segmenter.prototype.segment` 替换段（约 61 行）；platform 伪装与 v58 的 fs.link 修复保留；文件头补历史说明。启动时 `ensureAndroidCompat` 每次重写该文件，装 v62 即生效，无需重装运行时 [事实：代码]
+- 校验：`node --check` 通过；APK 内 shim 不含 segment 替换、含 platform 伪装与 fs.link 修复；bash assets 未变 [事实]
+- **未验证（需真机）**：浏览器跳转登录成功后引擎不再 SIGSEGV（走原生 Intl.Segmenter）；登录后模型列表带 badge 的条目显示正常
+- 回退：装回 v61 APK 即恢复替代
