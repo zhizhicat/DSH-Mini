@@ -196,11 +196,7 @@ class MainActivity : ComponentActivity() {
                 nodeBin = layout.nodeBin,
                 bashBin = layout.bashBin,
                 extraEnv = engineEnv,
-                nodeArgs = listOf(
-                    "--max-old-space-size=$oldSpace",
-                    // 崩溃取证：段错误时自动落盘诊断报告到 dshHome/report.*.json
-                    "--report-on-fatalerror",
-                ),
+                nodeArgs = listOf("--max-old-space-size=$oldSpace"),
                 onReady = { url ->
                     runOnUiThread {
                         engineUrl = url
@@ -211,27 +207,16 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         if (uiState == UiState.Running || uiState == UiState.Starting) {
                             uiState = UiState.IdleReady
-                            val tail = runCatching {
-                                File(filesDir, "dsh/tmp/engine.log").readText().trim()
-                            }.getOrDefault("")
-                            val errTail = tail.takeLast(500)
-                            // 崩溃分类（轻量版，同 dsh-Go CrashClassifier）：给人话结论
+                            // 一句人话结论即可，技术细节留在引擎日志里按需查看
                             val verdict = when {
-                                tail.contains("Allocation failed - JavaScript heap out of memory") ->
-                                    "V8 堆内存耗尽（OOM）"
-                                code == 139 ->
-                                    // SIGSEGV：无 JS 报错栈的原生崩溃。常见于内存耗尽（malloc
-                                    // 失败未检查）或内核原生模块崩溃，与登录态插件内存压力相关
-                                    "原生段错误（SIGSEGV）——多为内存耗尽；若在登录 DeepSeek 账号后出现，可在 设置→诊断 清除账号凭据验证"
-                                tail.lineSequence().any { it.startsWith("dsh: fatal") } ->
-                                    "内核致命错误（详见下方日志）"
+                                File(filesDir, "dsh/tmp/engine.log").runCatching {
+                                    readText().contains("Allocation failed - JavaScript heap out of memory")
+                                }.getOrDefault(false) -> "堆内存耗尽"
+                                code == 139 -> "内存耗尽或原生崩溃"
                                 else -> null
                             }
-                            lastError = listOfNotNull(
-                                "引擎已退出（code $code）",
-                                verdict,
-                                if (errTail.isNotEmpty()) "\n----\n$errTail" else null,
-                            ).joinToString("\n")
+                            lastError = listOfNotNull("引擎已退出（code $code）", verdict)
+                                .joinToString("：")
                         }
                     }
                 },
@@ -330,7 +315,6 @@ class MainActivity : ComponentActivity() {
         when (page) {
             2 -> Box(Modifier.fillMaxSize().zIndex(1f)) { SettingsPage(dark) }
             else -> Box(Modifier.fillMaxSize().zIndex(if (page == 1) 0f else 1f)) {
-        var showErrDialog by remember { mutableStateOf(false) }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -414,19 +398,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // 异常时环下小字提示，点击看详情
+            // 异常时环下一句人话提示
             if (lastError != null && uiState != UiState.Installing && uiState != UiState.Starting) {
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    lastError!!.lineSequence().firstOrNull() ?: "",
+                    lastError!!,
                     color = sub,
                     fontSize = 12.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth(0.86f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { showErrDialog = true },
+                    modifier = Modifier.fillMaxWidth(0.86f),
                 )
             }
 
@@ -451,25 +432,6 @@ class MainActivity : ComponentActivity() {
             ) {
                 Text(primary.first, fontSize = 15.sp)
             }
-        }
-        if (showErrDialog && lastError != null) {
-            AlertDialog(
-                onDismissRequest = { showErrDialog = false },
-                confirmButton = {
-                    Row {
-                        TextButton(onClick = { copyToClipboard(ctx, "异常详情", lastError ?: "") }) { Text("复制") }
-                        TextButton(onClick = { showErrDialog = false }) { Text("关闭") }
-                    }
-                },
-                title = { Text("异常详情") },
-                text = {
-                    Text(
-                        lastError!!,
-                        fontSize = 11.sp,
-                        modifier = Modifier.verticalScroll(rememberScrollState()).height(320.dp),
-                    )
-                },
-            )
         }
         }
         }
@@ -592,12 +554,7 @@ class MainActivity : ComponentActivity() {
                     Text("安装日志", color = fg, fontSize = 14.sp)
                 }
                 SettingRow(fg = fg, onClick = {
-                    // 引擎日志 + 崩溃诊断报告（--report-on-fatalerror 落盘的 report.*.json，取最新一份）
-                    val reports = layout.dshHome.listFiles()
-                        ?.filter { it.name.startsWith("report.") && it.name.endsWith(".json") }
-                        ?.sortedByDescending { it.lastModified() }
-                        ?.take(1) ?: emptyList()
-                    openLog("引擎日志", listOf(File(layout.dshHome, "tmp/engine.log")) + reports)
+                    openLog("引擎日志", listOf(File(layout.dshHome, "tmp/engine.log")))
                 }) {
                     Text("引擎日志", color = fg, fontSize = 14.sp)
                 }
