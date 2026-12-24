@@ -54,4 +54,5 @@
 - syncBuiltinESMExports() 同步 ESM 命名导出；沙箱验证 4 种调用方式 + EEXIST 均符合预期
 - v57 冒烟测试已从 shim 移除（使命完成，避免每次启动对外发请求）
 - 首次被调用时 stderr 记录 `[shim] fs.link replaced by copy+rename; first caller via <方式>`
-- 待真机验证：填 key 后对话是否成功保存
+- 真机结果（13:35 截图）：填 key 后发送「你好」，显示「已完成，用时 3 秒」并有回复，未再出现 EACCES link 报错
+- 截图未覆盖：会话是否已写入磁盘、重启后能否恢复（尚未验证）
