@@ -109,4 +109,7 @@
   - 它已踩过的 Termux 包适配坑（可直接借鉴）：① bash 编译期 `SYS_BASHRC` 写死 `/data/data/com.termux/files/usr/etc/bash.bashrc`、无环境变量旁路 → `scripts/patch-bash-sysbashrc.py` 二进制内等长覆盖为 `/dev/null`（issue #38）；② npm 等脚本 shebang 指向 Termux 绝对路径 → 改写；③ Android SELinux 禁 symlink → `cp` 出普通文件别名；④ 系统命令 wrapper 需 `unset LD_LIBRARY_PATH`，否则系统命令加载错误 libc 崩溃
   - 顺带：它用 Termux 源的 `ripgrep`（bionic 原生）——对应我们「ripgrep 为桌面二进制跑不起来」的问题
 - 小结：三个同类项目（dsh-go / dsh-mobile-apk / Soodok）**手机端的 node 与 bash 均非自编**；仅 DSH-Mini 自编，且自编的 bash 与 node 各出一个原生级故障 [事实]
+- 21:55 真机佐证（宝宝让 DSH Mobile 内 AI 写的结构报告 upload/…_b.md，包名 `app.dsh.mobile`，即 Soodok 版）：其 `files/engine/bin/bash` = **Termux 版 bash 5.3.20(1)-release，aarch64-unknown-linux-android，NDK r29 编译**，动态链接 bionic + 随包 `libandroid-support.so / libreadline.so.8 / libiconv.so / libncursesw.so.6`（engine/lib 共 75 个库）；与 `bash.bak` 仅差 45 字节（偏移 203919–203963：`/data/data/com.termux/files/usr/etc/bash.bashrc` → `/dev/null`），与 Soodok 的 `patch-bash-sysbashrc.py` 一致；PATH=`engine/bin`→`engine/usr/bin`(空)→`/system/bin`→`/system/xbin`，由 node 引擎逐条 `bash -c` 派生、无状态、无 tty [事实：真机实测]
+  - 要点：Termux bash 版本号与我们**同为 5.3.20**，且已在这台手机上正常执行内建命令 → 问题不在 bash 版本，而在我们的构建方式 [事实+推断]；Termux 用 NDK r29、我们用 r30，且 Termux 的 configure/库方案不同（多字节/nls 未禁用、readline 等为动态库），无法单独归因到 NDK 版本 [假设未验证]
+  - 对方案 B 的意义：可行性由「源码推断」升级为「同机实测」——适配动作仅需二进制 45 字节路径补丁 + `PATH`/`LD_LIBRARY_PATH`，另有「系统命令前 unset LD_LIBRARY_PATH」的已知坑
 - 另：dsh 内 AI 的沙箱报错与 v56 无关——内核在 Linux 上要 bubblewrap/Landlock，安卓都没有，内核拒绝无沙箱执行；ripgrep 为桌面二进制跑不起来；读文件失败原因未知
