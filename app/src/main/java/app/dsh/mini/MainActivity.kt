@@ -531,6 +531,12 @@ class MainActivity : ComponentActivity() {
         val btnBg = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
         val btnFg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
         var page by remember { mutableIntStateOf(0) }
+        // 页面切换动画：三个页面始终都在（DSH 网页不被销毁），像排在一条横向长条上；
+        // 页面序号比当前大的在右边，切过去时从右滑入；比当前小的在左边，从左滑入
+        val pageStripW = LocalConfiguration.current.screenWidthDp
+        val homeX by animateDpAsState(((0 - page) * pageStripW).dp, tween(320, easing = FastOutSlowInEasing), label = "homeX")
+        val dshX by animateDpAsState(((1 - page) * pageStripW).dp, tween(320, easing = FastOutSlowInEasing), label = "dshX")
+        val settingsX by animateDpAsState(((2 - page) * pageStripW).dp, tween(320, easing = FastOutSlowInEasing), label = "settingsX")
         val ctx = LocalContext.current
 
         // 引擎启动成功自动进 DSH 页（受设置开关控制）；引擎退出后从 DSH 页回落首页
@@ -549,15 +555,12 @@ class MainActivity : ComponentActivity() {
         // DSH WebView 常驻层：不随页签切换销毁重建（切走仅隐藏，回来原样恢复，
         // 避免 WebUI 每次进入都重载刷新）。层随引擎生命周期存在。
         if (uiState == UiState.Running && engineUrl != null) {
-            Box(
-                Modifier.fillMaxSize()
-                    .zIndex(if (page == 1) 1f else 0f)
-                    .alpha(if (page == 1) 1f else 0f),
-            ) { WebScreen(engineUrl!!) }
+            Box(Modifier.fillMaxSize().offset(x = dshX)) { WebScreen(engineUrl!!) }
         }
-        when (page) {
-            2 -> Box(Modifier.fillMaxSize().zIndex(1f)) { key(page) { SettingsPage(dark) } }
-            else -> Box(Modifier.fillMaxSize().zIndex(if (page == 1) 0f else 1f)) {
+        // 设置页：key(page) 让每次回到设置都从根页开始
+        Box(Modifier.fillMaxSize().offset(x = settingsX)) { key(page) { SettingsPage(dark) } }
+        // 首页
+        Box(Modifier.fillMaxSize().offset(x = homeX)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -700,7 +703,6 @@ class MainActivity : ComponentActivity() {
                     )
                 },
             )
-        }
         }
         }
 
