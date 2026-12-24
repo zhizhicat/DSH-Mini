@@ -141,3 +141,4 @@
 - 校验：`node --check` 通过；APK 内 shim 不含 segment 替换、含 platform 伪装与 fs.link 修复；bash assets 未变 [事实]
 - **未验证（需真机）**：浏览器跳转登录成功后引擎不再 SIGSEGV（走原生 Intl.Segmenter）；登录后模型列表带 badge 的条目显示正常
 - 回退：装回 v61 APK 即恢复替代
+- 23:12 真机验证通过：宝宝反馈「这回也没有崩溃，正常登陆」[事实：宝宝口头] → v62 关闭此项；自编 node 的 Intl.Segmenter SIGSEGV（2026-12-24 首现）经「换 Termux node + 撤除 JS 替代」解决
