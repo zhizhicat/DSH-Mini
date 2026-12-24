@@ -701,6 +701,9 @@ class MainActivity : ComponentActivity() {
                         settings.loadWithOverviewMode = false
                         settings.builtInZoomControls = true
                         settings.displayZoomControls = false
+                        // 新窗口请求（target="_blank" / window.open）走 onCreateWindow，
+                        // 不装这个通道点登录类链接会被 WebView 吞掉直接白屏
+                        settings.setSupportMultipleWindows(true)
                         addJavascriptInterface(object {
                             @android.webkit.JavascriptInterface
                             fun onLayoutBroken() {
@@ -712,6 +715,7 @@ class MainActivity : ComponentActivity() {
                             // 非 WebUI 域名的 http(s) 链接（如登录 DeepSeek 官网）跳系统浏览器
                             override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
                                 val u = request.url
+                                consoleErrors.add("nav: ${u}")
                                 val isLocal = u.host == "127.0.0.1" || u.host == "localhost"
                                 if (!isLocal && (u.scheme == "http" || u.scheme == "https")) {
                                     runCatching {
@@ -769,6 +773,30 @@ class MainActivity : ComponentActivity() {
                         }
                         var toastCount = 0
                         webChromeClient = object : WebChromeClient() {
+                            // target="_blank" / window.open：用临时 WebView 接住首次导航
+                            // 拿到目标 URL 后转系统浏览器（吃掉新窗口，不留在容器内）
+                            override fun onCreateWindow(
+                                view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message,
+                            ): Boolean {
+                                val tmp = WebView(view.context)
+                                tmp.webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(v: WebView, request: android.webkit.WebResourceRequest): Boolean {
+                                        val u = request.url
+                                        if (u.scheme == "http" || u.scheme == "https") {
+                                            runCatching {
+                                                android.content.Intent(android.content.Intent.ACTION_VIEW, u).let {
+                                                    it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    ctx.startActivity(it)
+                                                }
+                                            }
+                                        }
+                                        return true  // 一律吞掉：外部浏览器已接手 / 本地链接不另开窗口
+                                    }
+                                }
+                                (resultMsg.obj as WebView.WebViewTransport).webView = tmp
+                                resultMsg.sendToTarget()
+                                return true
+                            }
                             override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                                 if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
                                     consoleErrors.add("js: ${message.message().take(300)}")
