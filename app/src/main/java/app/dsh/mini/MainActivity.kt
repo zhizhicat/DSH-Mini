@@ -19,6 +19,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -228,28 +233,59 @@ class MainActivity : ComponentActivity() {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 200.dp)
                     .background(card, RoundedCornerShape(16.dp))
                     .padding(20.dp)
             ) {
                 Column {
-                    Text("引擎状态", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.height(6.dp))
-                    val line = when (uiState) {
-                        UiState.NotInstalled -> "未安装 · 首次使用需下载运行时"
-                        UiState.Installing -> "安装中 · $stage（${(progress * 100).toInt()}%）"
-                        UiState.IdleReady -> "就绪 · 点击启动"
-                        UiState.Starting -> "启动中…"
-                        UiState.Running -> "运行中"
-                    }
-                    Text(line, color = sub, fontSize = 13.sp)
-                    if (uiState == UiState.Installing) {
+                    Text(
+                        "引擎状态",
+                        color = fg,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        textAlign = TextAlign.Center
+                    )
+                    // 运行时状态两行：标签白、状态值红绿；垂直居中、靠左留边距
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        val ok = Color(0xFF61AB83)
+                        val bad = Color(0xFFE0524D)
+                        val nodeReady = layout.nodeBin.isFile && layout.npmCli.isFile
+                        val dshReady = layout.kernelBin.isFile
+                        Text(
+                            buildAnnotatedString {
+                                withStyle(SpanStyle(color = fg)) { append("Node运行时：") }
+                                withStyle(SpanStyle(color = if (nodeReady) ok else bad)) { append(if (nodeReady) "正常" else "未安装") }
+                            },
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(start = 6.dp)
+                        )
                         Spacer(Modifier.height(10.dp))
+                        Text(
+                            buildAnnotatedString {
+                                withStyle(SpanStyle(color = fg)) { append("DSH运行时：") }
+                                withStyle(SpanStyle(color = if (dshReady) ok else bad)) { append(if (dshReady) "正常" else "未安装") }
+                            },
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(start = 6.dp)
+                        )
+                    }
+                    if (uiState == UiState.Installing) {
                         LinearProgressIndicator(
                             progress = { progress },
                             modifier = Modifier.fillMaxWidth(),
                             color = fg,
                             trackColor = card,
                         )
+                        Spacer(Modifier.height(6.dp))
+                        Text("安装中 · $stage（${(progress * 100).toInt()}%）", color = sub, fontSize = 12.sp)
                     }
                     if (lastError != null) {
                         Spacer(Modifier.height(8.dp))
@@ -263,7 +299,7 @@ class MainActivity : ComponentActivity() {
             val primary: Pair<String, () -> Unit>? = when (uiState) {
                 UiState.NotInstalled -> "安装运行时" to { installRuntime() }
                 UiState.IdleReady -> "启动引擎" to { startEngine() }
-                UiState.Running -> "回到 DSH 界面" to { page = 1 }
+                UiState.Running -> "关闭引擎" to { stopEngine() }
                 else -> null
             }
             if (primary != null) {
@@ -274,29 +310,14 @@ class MainActivity : ComponentActivity() {
                         containerColor = btnBg,
                         contentColor = btnFg,
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .fillMaxWidth(2f / 3f)
                 ) {
                     Text(primary.first, fontSize = 15.sp)
                 }
             }
-            if (uiState == UiState.Running) {
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = { stopEngine() },
-                    colors = ButtonDefaults.buttonColors(containerColor = card, contentColor = sub),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("停止引擎", fontSize = 15.sp)
-                }
-            }
 
-            Spacer(Modifier.height(16.dp))
-            Text(
-                "免 root · 零容器 · 版本自由\n非官方第三方壳 · MIT",
-                color = sub,
-                fontSize = 12.sp,
-                lineHeight = 18.sp
-            )
         }
         }
         }
