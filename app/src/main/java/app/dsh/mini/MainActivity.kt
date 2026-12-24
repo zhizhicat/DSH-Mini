@@ -328,17 +328,9 @@ class MainActivity : ComponentActivity() {
         // CA 信任库（DSH-Android 实证）：引擎 Node 自带的 OpenSSL 在安卓上无 CA 列表
         //（Linux 路径 /etc/tls/cert.pem 不存在），合并系统 CA 后用双变量指过去
         runCatching {
-            val dir = File("/system/etc/security/cacerts")
-            if (dir.isDirectory) {
-                val out = File(layout.tmpDir, "cacert.pem")
-                out.parentFile?.mkdirs()
-                out.bufferedWriter().use { w ->
-                    dir.listFiles()?.sortedBy { it.name }?.forEach { f ->
-                        w.append(f.readText()); w.append("\n")
-                    }
-                }
-                engineEnv["SSL_CERT_FILE"] = out.absolutePath
-                engineEnv["NODE_EXTRA_CA_CERTS"] = out.absolutePath
+            RuntimeInstaller.writeSystemCaBundle(layout)?.let { ca ->
+                engineEnv["SSL_CERT_FILE"] = ca.absolutePath
+                engineEnv["NODE_EXTRA_CA_CERTS"] = ca.absolutePath
             }
         }
         lifecycleScope.launch(Dispatchers.IO) {

@@ -222,6 +222,26 @@ object RuntimeInstaller {
         stamp.writeText(BASH_RUNTIME_STAMP)
     }
 
+    /**
+     * 合并安卓系统 CA（/system/etc/security/cacerts）成一份 PEM 落到 tmp/cacert.pem。
+     * Termux 版 node 在安卓上没有可用的默认证书库，凡是它发起的 HTTPS（引擎、npm 安装）
+     * 都要用 SSL_CERT_FILE + NODE_EXTRA_CA_CERTS 指到这份文件。
+     * v69 真机实证：npm 安装未带这两个变量时报 UNABLE_TO_GET_ISSUER_CERT_LOCALLY。
+     * @return 生成的文件；系统目录不可读时返回 null（调用方不设置变量）
+     */
+    fun writeSystemCaBundle(l: Layout): File? = runCatching {
+        val dir = File("/system/etc/security/cacerts")
+        if (!dir.isDirectory) return null
+        val out = File(l.tmpDir, "cacert.pem")
+        out.parentFile?.mkdirs()
+        out.bufferedWriter().use { w ->
+            dir.listFiles()?.sortedBy { it.name }?.forEach { f ->
+                w.append(f.readText()); w.append("\n")
+            }
+        }
+        out
+    }.getOrNull()
+
     fun isInstalled(l: Layout): Boolean =
         l.bashBin.isFile && l.nodeBin.isFile && l.npmCli.isFile && l.kernelBin.isFile
 
@@ -275,6 +295,11 @@ object RuntimeInstaller {
                 environment()["TMPDIR"] = l.tmpDir.absolutePath
                 // npm 缓存不落在 dsh-home（那里只放用户数据）
                 environment()["npm_config_cache"] = l.npmCacheDir.absolutePath
+                // HTTPS 证书验证用系统 CA（见 writeSystemCaBundle）
+                writeSystemCaBundle(l)?.let { ca ->
+                    environment()["SSL_CERT_FILE"] = ca.absolutePath
+                    environment()["NODE_EXTRA_CA_CERTS"] = ca.absolutePath
+                }
             }
             val npmProc = npm.start()
             npmProc.inputStream.use { it.copyTo(FileOutputStream(File(l.tmpDir, "npm-install.log"))) }
