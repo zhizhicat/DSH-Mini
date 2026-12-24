@@ -963,6 +963,8 @@ class MainActivity : ComponentActivity() {
         SettingRow(fg = fg, onClick = onClick) {
             Column(Modifier.weight(1f)) {
                 Text(label, color = fg, fontSize = 14.sp)
+                // 名称与说明之间留一点间距，不贴在一起
+                Spacer(Modifier.height(4.dp))
                 Text(desc, color = sub, fontSize = 12.sp)
             }
             val text = when (granted) {
