@@ -73,6 +73,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -122,6 +123,8 @@ class MainActivity : ComponentActivity() {
     private var showErrDialog by mutableStateOf(false)
     // 设置项：启动成功后自动进入 DSH 界面（默认开）
     private var autoEnter by mutableStateOf(true)
+    // 主题：light=白色，dark=黑色，system=跟随系统深夜模式
+    private var themeMode by mutableStateOf("system")
 
     private val layout by lazy {
         RuntimeInstaller.layout(filesDir)
@@ -258,6 +261,7 @@ class MainActivity : ComponentActivity() {
         // 已安装设备的运行时包升级（如自编 node → Termux node）：只换包，内核与数据不动
         if (RuntimeInstaller.needsBundleUpgrade(layout)) upgradeRuntime()
         autoEnter = getSharedPreferences("dsh_settings", MODE_PRIVATE).getBoolean("auto_enter_dsh", true)
+        themeMode = getSharedPreferences("dsh_settings", MODE_PRIVATE).getString("theme_mode", "system") ?: "system"
         setContent { Home() }
     }
 
@@ -490,9 +494,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** 当前是否深色：白色/黑色由设置直接决定，跟随系统时才读系统深夜模式状态 */
+    @Composable
+    private fun appIsDark(): Boolean = when (themeMode) {
+        "light" -> false
+        "dark" -> true
+        else -> isSystemInDarkTheme()
+    }
+
+    private fun themeLabel(mode: String): String = when (mode) {
+        "light" -> "白色"
+        "dark" -> "黑色"
+        else -> "跟随系统"
+    }
+
     @Composable
     private fun Home() {
-        val dark = isSystemInDarkTheme()
+        val dark = appIsDark()
         val bg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
         val fg = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
         val card = if (dark) Color(0xFF141414) else Color(0xFFF5F5F5)
@@ -709,6 +727,7 @@ class MainActivity : ComponentActivity() {
         val prefs = remember { ctx.getSharedPreferences("dsh_settings", MODE_PRIVATE) }
         var showReinstallDialog by remember { mutableStateOf(false) }
         var showClearCredDialog by remember { mutableStateOf(false) }
+        var showThemeDialog by remember { mutableStateOf(false) }
         var showLogDialog by remember { mutableStateOf(false) }
         // 二级页面：null = 设置首页（五个入口），否则为当前分类名
         var section by remember { mutableStateOf<String?>(null) }
@@ -785,7 +804,7 @@ class MainActivity : ComponentActivity() {
 
             if (section == null) {
                 // 设置首页：五个入口，点整行进入对应分类页
-                for (name in listOf("通用", "权限", "运行时", "诊断", "关于")) {
+                for (name in listOf("通用", "主题", "权限", "运行时", "诊断", "关于")) {
                     SettingRow(fg = fg, onClick = { section = name }) {
                         Text(name, color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
                         ArrowIcon(left = false, color = sub, size = 14)
@@ -797,7 +816,7 @@ class MainActivity : ComponentActivity() {
                     Text("启动成功后自动进入 DSH 界面", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     // 开关配色：轨道始终是灰色（黑底/白底各一档），开启=圆钮在右且为绿色，关闭=圆钮在左且为白色。
                     // 取消开关自带的最小点击区域，避免把这一行撑得比其他页的卡片高
-                    val track = if (isSystemInDarkTheme()) Color(0xFF39393D) else Color(0xFFD1D1D6)
+                    val track = if (appIsDark()) Color(0xFF39393D) else Color(0xFFD1D1D6)
                     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
                         Switch(
                             modifier = Modifier.scale(0.85f),
@@ -817,6 +836,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+                if (section == "主题") SettingGroup {
+                SettingRow(fg = fg, onClick = { showThemeDialog = true }) {
+                    Text("主题设置", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text(themeLabel(themeMode), color = sub, fontSize = 12.sp)
+                }
+                }
                 if (section == "权限") SettingGroup {
                 // permTick 变化（从系统设置/授权弹窗返回）时重查，状态随之刷新
                 val tick = permTick
@@ -871,6 +896,41 @@ class MainActivity : ComponentActivity() {
                 }
         }
 
+        if (showThemeDialog) {
+            AlertDialog(
+                onDismissRequest = { showThemeDialog = false },
+                title = { Text("主题设置") },
+                text = {
+                    Column {
+                        for ((mode, label) in listOf("light" to "白色", "dark" to "黑色", "system" to "跟随系统")) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        themeMode = mode
+                                        prefs.edit().putString("theme_mode", mode).apply()
+                                        showThemeDialog = false
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(selected = themeMode == mode, onClick = {
+                                    themeMode = mode
+                                    prefs.edit().putString("theme_mode", mode).apply()
+                                    showThemeDialog = false
+                                })
+                                Spacer(Modifier.width(8.dp))
+                                Text(label, color = fg, fontSize = 14.sp)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showThemeDialog = false }) { Text("关闭") }
+                },
+            )
+        }
         if (showReinstallDialog) {
             AlertDialog(
                 onDismissRequest = { showReinstallDialog = false },
@@ -950,7 +1010,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun SettingRow(fg: Color, onClick: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
-        val cardBg = if (isSystemInDarkTheme()) Color(0xFF141414) else Color(0xFFF5F5F5)
+        val cardBg = if (appIsDark()) Color(0xFF141414) else Color(0xFFF5F5F5)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
