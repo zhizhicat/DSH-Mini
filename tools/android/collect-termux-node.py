@@ -35,7 +35,7 @@ REPOS = (
     "https://packages.termux.dev/apt/termux-main/",                  # 官方源，兜底
 )
 ARCH = "aarch64"
-SEED_PKGS = ("nodejs-lts", "libc++", "openssl", "c-ares", "libicu", "libsqlite", "zlib")
+SEED_PKGS = ("nodejs-lts", "libc++", "openssl", "c-ares", "libicu", "libsqlite", "zlib", "libffi")
 SYSTEM_LIBS = {"libc.so", "libdl.so", "libm.so", "liblog.so"}
 TERMUX_USR = "data/data/com.termux/files/usr"
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -81,6 +81,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--old-bundle", required=True, type=pathlib.Path)
     ap.add_argument("--out-dir", type=pathlib.Path, default=ROOT / "build/runtime-bundle")
+    ap.add_argument("--node-pkg", default="nodejs-lts",
+                    help="Termux node 包名：nodejs-lts（24 LTS 线）或 nodejs（26 现行线）")
     args = ap.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="termux-node-") as td:
@@ -89,7 +91,8 @@ def main():
         root = pathlib.Path(td) / "root"
         index = read_index(cache)
         versions = {}
-        for pkg in SEED_PKGS:
+        seed_pkgs = (args.node_pkg,) + SEED_PKGS[1:]
+        for pkg in seed_pkgs:
             meta = index.get(pkg) or die(f"{pkg} not in index")
             data = fetch(meta["Filename"], cache)
             if hashlib.sha256(data).hexdigest() != meta["SHA256"]:

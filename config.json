@@ -1,5 +1,5 @@
 {
-  "configVersion": 2,
+  "configVersion": 3,
   "schema": 1,
   "minAppVersion": 92,
   "sources": {
@@ -23,6 +23,10 @@
     {
       "version": "24.24.0",
       "bundleTag": "runtime-v0.0.2"
+    },
+    {
+      "version": "26.15.1",
+      "bundleTag": "runtime-v0.0.3"
     }
   ],
   "dsh": [
