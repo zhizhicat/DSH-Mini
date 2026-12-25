@@ -168,43 +168,101 @@ object RuntimeInstaller {
 
     val androidCompatShimPath: (Layout) -> File = { File(it.compatDir, "android-compat-shim.cjs") }
 
-    /** 下载运行时包（按 [sources] 顺序依次回退）并解压到 files/runtime/，补齐可执行权限。 */
-    private fun fetchAndExtractBundle(
+    /**
+     * 下载运行时包 → 暂存目录解压 → 校验产物 → 原子换入 node/ 与 native/。
+     * 任一环节失败（含换入失败自动回滚）都会清掉暂存与下载包，现有运行时与用户数据不动。
+     */
+    private fun stagedBundleSwap(
         l: Layout,
-        sources: List<String>,
-        onDownloadProgress: (Double) -> Unit,
-        onExtractProgress: (Double) -> Unit,
+        sel: Selection,
+        onProgress: (Double) -> Unit,
         onStage: (String) -> Unit,
     ) {
-        onStage("下载运行时")
+        l.tmpDir.mkdirs()
+        val stageDir = File(l.tmpDir, "bundle-staging")
         val bundleTar = File(l.tmpDir, "runtime-bundle.tar.gz")
-        var lastErr: Exception? = null
-        var ok = false
-        for (src in sources) {
-            try {
-                onStage("下载运行时（${hostOf(src)}）")
-                download(src, bundleTar, onDownloadProgress)
-                ok = true
-                break
-            } catch (e: Exception) {
-                lastErr = e
-                bundleTar.delete()
+        try {
+            onStage("下载运行时")
+            var lastErr: Exception? = null
+            var ok = false
+            for (src in sel.bundleSources) {
+                try {
+                    onStage("下载运行时（${hostOf(src)}）")
+                    download(src, bundleTar, onProgress)
+                    ok = true
+                    break
+                } catch (e: Exception) {
+                    lastErr = e
+                    bundleTar.delete()
+                }
             }
-        }
-        if (!ok) throw (lastErr ?: IllegalStateException("all download sources failed"))
+            if (!ok) throw (lastErr ?: IllegalStateException("all download sources failed"))
 
-        onStage("解压运行时")
-        l.runtimeDir.mkdirs()
-        extractTarGz(bundleTar, l.runtimeDir,
-            onExtractProgress,
-            { count -> onStage("解压运行时（$count 个文件）") })
-        bundleTar.delete()
-        // 可执行权限只补真正需要的二进制，避免逐文件 fork
-        for (bin in listOf(l.nodeBin, File(l.nodeDir, "bin/corepack"))) {
-            if (bin.isFile) {
-                ProcessBuilder("chmod", "0755", bin.absolutePath).start().waitFor()
+            onStage("解压运行时")
+            stageDir.deleteRecursively()
+            stageDir.mkdirs()
+            extractTarGz(bundleTar, stageDir, onProgress,
+                { count -> onStage("解压运行时（$count 个文件）") })
+
+            // 校验暂存产物：node 本体、库目录、native 缺一不可，不完整不换入
+            val stageNode = File(stageDir, "node")
+            val stageNative = File(stageDir, "native")
+            val stageNodeBin = File(stageNode, "bin/node")
+            check(stageNodeBin.isFile && File(stageNode, "lib").isDirectory) {
+                "解压产物不完整：缺 node/bin/node 或 node/lib"
             }
+            check(stageNative.isDirectory) { "解压产物不完整：缺 native/" }
+            // 可执行权限只补真正需要的二进制，避免逐文件 fork
+            for (bin in listOf(stageNodeBin, File(stageNode, "bin/corepack"))) {
+                if (bin.isFile) {
+                    ProcessBuilder("chmod", "0755", bin.absolutePath).start().waitFor()
+                }
+            }
+
+            // 原子换入：旧目录先挪开 → 新目录移入 → 删旧；移入失败回滚旧目录
+            l.runtimeDir.mkdirs()
+            val oldNode = File(l.tmpDir, "node.old")
+            val oldNative = File(l.tmpDir, "native.old")
+            oldNode.deleteRecursively()
+            oldNative.deleteRecursively()
+            val hadNode = l.nodeDir.isDirectory
+            val hadNative = l.nativeDir.isDirectory
+            if (hadNode) check(l.nodeDir.renameTo(oldNode)) { "旧 node 目录挪移失败" }
+            if (hadNative && !l.nativeDir.renameTo(oldNative)) {
+                if (hadNode) oldNode.renameTo(l.nodeDir)
+                error("旧 native 目录挪移失败")
+            }
+            if (!(stageNode.renameTo(l.nodeDir) && stageNative.renameTo(l.nativeDir))) {
+                l.nodeDir.deleteRecursively()
+                l.nativeDir.deleteRecursively()
+                if (hadNode) oldNode.renameTo(l.nodeDir)
+                if (hadNative) oldNative.renameTo(l.nativeDir)
+                error("新运行时换入失败，已回滚旧目录")
+            }
+            oldNode.deleteRecursively()
+            oldNative.deleteRecursively()
+        } finally {
+            // 残留清理：暂存目录与下载包无论成败都清掉
+            stageDir.deleteRecursively()
+            bundleTar.delete()
         }
+    }
+
+    /**
+     * 只更新 Node 运行时包（node/ + native/），内核与用户数据不动。
+     * 整目录换入，旧包残留（如高版本多出的库文件）随旧目录一并清除。
+     */
+    fun downloadNodeBundle(
+        l: Layout,
+        sel: Selection,
+        onProgress: (Double) -> Unit,
+        onStage: (String) -> Unit,
+    ): Result<Unit> = runCatching {
+        stagedBundleSwap(l, sel, onProgress, onStage)
+        // 只换包不换内核：manifest 里的内核 spec 沿用已安装的，不跟着当前选择变
+        val installedSpec = Regex("\"spec\": \"([^\"]+)\"")
+            .find(runCatching { l.manifest.readText() }.getOrDefault(""))?.groupValues?.get(1)
+        writeManifest(l, installedSpec ?: sel.dshSpec, sel.bundleTag)
     }
 
     /**
@@ -304,18 +362,80 @@ object RuntimeInstaller {
         isInstalled(l) && !(runCatching { l.manifest.readText() }.getOrDefault(""))
             .contains("\"bundle\": \"$bundleTag\"")
 
-    /** 只重新下载并解压运行时包（node/npm/native），内核与用户数据不动。 */
+    /** 只更新 Node 运行时包（node/npm/native），内核与用户数据不动。失败时旧包完好（暂存换入）。 */
     fun upgradeBundle(l: Layout, sel: Selection, onProgress: (Double) -> Unit, onStage: (String) -> Unit): Result<Unit> =
-        runCatching {
-            l.tmpDir.mkdirs()
-            fetchAndExtractBundle(l, sel.bundleSources, { frac -> onProgress(0.05 + frac * 0.75) },
-                { frac -> onProgress(0.80 + frac * 0.19) }, onStage)
-            onProgress(1.0)
-            // 只换包不换内核：manifest 里的内核 spec 沿用已安装的，不跟着当前选择变
-            val installedSpec = Regex("\"spec\": \"([^\"]+)\"")
-                .find(runCatching { l.manifest.readText() }.getOrDefault(""))?.groupValues?.get(1)
-            writeManifest(l, installedSpec ?: sel.dshSpec, sel.bundleTag)
+        downloadNodeBundle(l, sel, onProgress, onStage)
+
+    /**
+     * 只更新 DSH 内核（不动 node 运行时）：npm 原地装进 dsh/，失败由 npm 自身回滚。
+     * 不整目录换入的原因：用户插件等额外包也在 dsh/node_modules 里，整换会把它们一起清掉。
+     */
+    fun installKernelOnly(
+        l: Layout,
+        sel: Selection,
+        onProgress: (Double) -> Unit,
+        onStage: (String) -> Unit,
+    ): Result<Unit> = runCatching {
+        check(l.nodeBin.isFile && l.npmCli.isFile) { "Node 运行时未安装，无法安装内核" }
+        l.dshDir.mkdirs()
+        // 降级防护：手机上已装有更新的内核时拒绝安装旧版，必须先卸载运行时
+        val selected = sel.dshSpec.substringAfterLast('@')
+        val installedDsh = localVersions(l).dsh
+        check(installedDsh == null || compareVersions(installedDsh, selected) <= 0) {
+            "DSH $selected 比已安装的 $installedDsh 旧，降级需要先卸载运行时"
         }
+        onProgress(0.1)
+        npmInstallKernel(l, l.dshDir, sel, onStage)
+        check(l.kernelBin.isFile) { "内核安装后未找到 @deepseek-ai/dsh/lib/bin.js" }
+        onProgress(1.0)
+        writeManifest(l, sel.dshSpec, sel.bundleTag)
+    }
+
+    /** npm 安装 DSH 内核到指定 prefix；退出码非 0 抛异常，日志落 tmp/npm-install.{log,err}。 */
+    private fun npmInstallKernel(l: Layout, prefix: File, sel: Selection, onStage: (String) -> Unit) {
+        prefix.mkdirs()
+        onStage("安装 DSH 内核（${RuntimeConfig.hostOf(sel.npmRegistry)}）")
+        // 清空上次安装的日志，避免 append 模式累积旧错误混淆诊断
+        File(l.tmpDir, "npm-install.log").delete()
+        File(l.tmpDir, "npm-install.err").delete()
+        val npm = ProcessBuilder(
+            l.nodeBin.absolutePath, l.npmCli.absolutePath,
+            "install", "--prefix", prefix.absolutePath,
+            "--registry", sel.npmRegistry,
+            sel.dshSpec,
+            "--no-audit", "--no-fund", "--loglevel", "error",
+            // Android 无编译器：跳过原生模块安装脚本（如 koffi 需本地编译，无 Android 预编译包）。
+            // 缺失的原生功能到运行时才暴露，不阻塞内核安装
+            "--ignore-scripts",
+        ).apply {
+            environment()["PATH"] = "${l.nodeBin.parentFile.absolutePath}:${l.binDir.absolutePath}:/system/bin:/system/xbin"
+            environment()["LD_LIBRARY_PATH"] = ldLibraryPath(l)
+            environment()["HOME"] = l.dshHome.absolutePath
+            environment()["TMPDIR"] = l.tmpDir.absolutePath
+            // npm 缓存不落在 dsh-home（那里只放用户数据）
+            environment()["npm_config_cache"] = l.npmCacheDir.absolutePath
+            // HTTPS 证书验证用系统 CA（见 writeSystemCaBundle）
+            writeSystemCaBundle(l)?.let { ca ->
+                environment()["SSL_CERT_FILE"] = ca.absolutePath
+                environment()["NODE_EXTRA_CA_CERTS"] = ca.absolutePath
+            }
+        }
+        val npmProc = npm.start()
+        npmProc.inputStream.use { it.copyTo(FileOutputStream(File(l.tmpDir, "npm-install.log"))) }
+        npmProc.errorStream.use { it.copyTo(FileOutputStream(File(l.tmpDir, "npm-install.err"), true)) }
+        val code = npmProc.waitFor()
+        check(code == 0) {
+            val errTail = runCatching {
+                File(l.tmpDir, "npm-install.err").readText().trim().takeLast(600)
+            }.getOrDefault("")
+            val outTail = runCatching {
+                File(l.tmpDir, "npm-install.log").readText().trim().takeLast(400)
+            }.getOrDefault("")
+            "npm install failed (exit $code)" +
+                (if (errTail.isNotEmpty()) "\n----\n$errTail" else "") +
+                (if (outTail.isNotEmpty()) "\n----\n$outTail" else "")
+        }
+    }
 
     fun install(
         context: Context, l: Layout, sel: Selection,
@@ -329,8 +449,8 @@ object RuntimeInstaller {
             ensureBashRuntime(context, l)
             onProgress(0.05)
 
-            fetchAndExtractBundle(l, sel.bundleSources, { frac -> onProgress(0.05 + frac * 0.40) },
-                { frac -> onProgress(0.45 + frac * 0.15) }, onStage)
+            stagedBundleSwap(l, sel, { frac -> onProgress(0.05 + frac * 0.45) }, onStage)
+            onProgress(0.50)
 
             // 降级防护：手机上已装有更新的内核时拒绝安装旧版，必须先卸载运行时
             val selected = sel.dshSpec.substringAfterLast('@')
@@ -339,47 +459,7 @@ object RuntimeInstaller {
                 "DSH $selected 比已安装的 $installedDsh 旧，降级需要先卸载运行时"
             }
 
-            onStage("安装 DSH 内核（${RuntimeConfig.hostOf(sel.npmRegistry)}）")
-            // 清空上次安装的日志，避免 append 模式累积旧错误混淆诊断
-            File(l.tmpDir, "npm-install.log").delete()
-            File(l.tmpDir, "npm-install.err").delete()
-            val npm = ProcessBuilder(
-                l.nodeBin.absolutePath, l.npmCli.absolutePath,
-                "install", "--prefix", l.dshDir.absolutePath,
-                "--registry", sel.npmRegistry,
-                sel.dshSpec,
-                "--no-audit", "--no-fund", "--loglevel", "error",
-                // Android 无编译器：跳过原生模块安装脚本（如 koffi 需本地编译，无 Android 预编译包）。
-                // 缺失的原生功能到运行时才暴露，不阻塞内核安装
-                "--ignore-scripts",
-            ).apply {
-                environment()["PATH"] = "${l.nodeBin.parentFile.absolutePath}:${l.binDir.absolutePath}:/system/bin:/system/xbin"
-                environment()["LD_LIBRARY_PATH"] = ldLibraryPath(l)
-                environment()["HOME"] = l.dshHome.absolutePath
-                environment()["TMPDIR"] = l.tmpDir.absolutePath
-                // npm 缓存不落在 dsh-home（那里只放用户数据）
-                environment()["npm_config_cache"] = l.npmCacheDir.absolutePath
-                // HTTPS 证书验证用系统 CA（见 writeSystemCaBundle）
-                writeSystemCaBundle(l)?.let { ca ->
-                    environment()["SSL_CERT_FILE"] = ca.absolutePath
-                    environment()["NODE_EXTRA_CA_CERTS"] = ca.absolutePath
-                }
-            }
-            val npmProc = npm.start()
-            npmProc.inputStream.use { it.copyTo(FileOutputStream(File(l.tmpDir, "npm-install.log"))) }
-            npmProc.errorStream.use { it.copyTo(FileOutputStream(File(l.tmpDir, "npm-install.err"), true)) }
-            val code = npmProc.waitFor()
-            check(code == 0) {
-                val errTail = runCatching {
-                    File(l.tmpDir, "npm-install.err").readText().trim().takeLast(600)
-                }.getOrDefault("")
-                val outTail = runCatching {
-                    File(l.tmpDir, "npm-install.log").readText().trim().takeLast(400)
-                }.getOrDefault("")
-                "npm install failed (exit $code)" +
-                    (if (errTail.isNotEmpty()) "\n----\n$errTail" else "") +
-                    (if (outTail.isNotEmpty()) "\n----\n$outTail" else "")
-            }
+            npmInstallKernel(l, l.dshDir, sel, onStage)
             onProgress(1.0)
 
             writeManifest(l, sel.dshSpec, sel.bundleTag)

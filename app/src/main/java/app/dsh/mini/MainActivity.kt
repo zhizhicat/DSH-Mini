@@ -154,6 +154,13 @@ class MainActivity : ComponentActivity() {
     // 「下载源与版本」页选中的版本（内存态，选中即刷新；持久值在 SharedPreferences，启动时读入）
     private var pickedNode by mutableStateOf<String?>(null)
     private var pickedDsh by mutableStateOf<String?>(null)
+    // 「下载源与版本」页就地下载：正在下载的组件（node/dsh）、进度、阶段与结果状态
+    private var dlBusy by mutableStateOf<String?>(null)
+    private var dlProgress by mutableStateOf<Float?>(null)
+    private var dlStage by mutableStateOf("")
+    private var dlStatus by mutableStateOf<String?>(null)
+    // 下载完成后自增，触发设置页重读本地运行时版本
+    private var verTick by mutableIntStateOf(0)
     // 主题：light=白色，dark=黑色，system=跟随系统深夜模式
     private var themeMode by mutableStateOf("system")
 
@@ -402,9 +409,39 @@ class MainActivity : ComponentActivity() {
                 if (r.isSuccess) {
                     uiState = UiState.IdleReady
                 } else {
-                    // 下载阶段失败时旧运行时完好，仍可进入；解压阶段失败会在引擎日志里暴露
+                    // 暂存换入失败会自动回滚旧目录，旧运行时完好，仍可进入
                     uiState = UiState.IdleReady
                     lastError = r.exceptionOrNull()?.message ?: "运行时升级失败"
+                }
+            }
+        }
+    }
+
+    /** 「下载源与版本」页的就地下载：只换用户选中的组件，失败不动现有运行时。 */
+    private fun downloadFromSettings(which: String) {
+        dlStage = "准备中"
+        dlProgress = null
+        dlStatus = null
+        lifecycleScope.launch(Dispatchers.IO) {
+            val sel = currentSelection()
+            val r = when (which) {
+                "node" -> RuntimeInstaller.downloadNodeBundle(layout, sel,
+                    { f -> dlProgress = f.toFloat() }, { s -> dlStage = s })
+                else -> RuntimeInstaller.installKernelOnly(layout, sel,
+                    { f -> dlProgress = f.toFloat() }, { s -> dlStage = s })
+            }
+            withContext(Dispatchers.Main) {
+                dlBusy = null
+                dlProgress = null
+                dlStage = ""
+                dlStatus = if (r.isSuccess) {
+                    verTick++
+                    when (which) {
+                        "node" -> "Node 运行时已更新到 ${sel.nodeVersion}，旧包残留已清理"
+                        else -> "DSH 内核已更新到 ${sel.dshSpec.substringAfterLast('@')}"
+                    }
+                } else {
+                    "更新失败：${r.exceptionOrNull()?.message ?: "未知错误"}（原运行时未动）"
                 }
             }
         }
@@ -999,7 +1036,7 @@ class MainActivity : ComponentActivity() {
         // 不必退出设置页再进；启动/停止引擎不触发重读
         val rtReady = uiState != UiState.NotInstalled && uiState != UiState.Installing
         var rtVersions by remember { mutableStateOf<RuntimeInstaller.LocalVersions?>(null) }
-        LaunchedEffect(rtReady) {
+        LaunchedEffect(rtReady, verTick) {
             // 先清旧值再读，卸载后不会残留上一版的版本号
             rtVersions = null
             rtVersions = withContext(Dispatchers.IO) {
@@ -1147,9 +1184,15 @@ class MainActivity : ComponentActivity() {
                             probeLatency = probeAll(bundleUrls + npmUrls)
                             probing = false
                         }
+                        // 进页自动查一次版本清单更新（只在远端比本地新时才拉完整 config）
+                        LaunchedEffect(Unit) { if (!configChecking) refreshConfig() }
+                        val installedNode = if (rtReady) rtVersions?.node else null
                         val installedDsh = if (rtReady) rtVersions?.dsh else null
+                        // 引擎运行中禁止就地下载：换 node 是动引擎脚下的地板，必须先停
+                        val engineBusy = uiState == UiState.Starting || uiState == UiState.Running
+                        val engineBlocked = if (engineBusy) "引擎运行中，停止后可下载" else null
                         Text(
-                            "选择从哪里下载、要哪一版运行环境。改动在下次安装运行时生效。",
+                            "选择从哪里下载、要哪一版运行环境。所选版本与已安装不同时，可在卡片里直接下载。",
                             color = sub, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(12.dp))
@@ -1158,30 +1201,52 @@ class MainActivity : ComponentActivity() {
                             title = "Node.js",
                             version = nSel.version, versions = cfg.node.map { it.version },
                             sources = bundleUrls, prefKey = "bundle_source",
-                        ) { v -> pickNode(v) }
+                            installed = installedNode, blocked = engineBlocked,
+                            busy = dlBusy == "node", progress = dlProgress, stage = dlStage,
+                            onPickVersion = { v -> pickNode(v) },
+                            onDownload = {
+                                if (dlBusy == null) {
+                                    dlBusy = "node"
+                                    downloadFromSettings("node")
+                                }
+                            },
+                        )
                         Spacer(Modifier.height(12.dp))
                         DownloadCard(
                             bg = bg, fg = fg, sub = sub,
                             title = "DSH 内核",
                             version = dSel.version, versions = cfg.dsh.map { it.version },
                             sources = npmUrls, prefKey = "npm_source",
-                        ) { v ->
-                            // 降级防护：选了比已安装更旧的版本，先确认并卸载运行时，卸载后回首页重装
-                            if (installedDsh != null && RuntimeInstaller.compareVersions(installedDsh, v) > 0) {
-                                pendingDowngrade = v
-                                showDowngradeDialog = true
-                            } else {
-                                pickDsh(v)
-                            }
-                        }
+                            installed = installedDsh, blocked = engineBlocked,
+                            busy = dlBusy == "dsh", progress = dlProgress, stage = dlStage,
+                            onPickVersion = { v ->
+                                // 降级防护：选了比已安装更旧的版本，先确认并卸载运行时，卸载后回首页重装
+                                if (installedDsh != null && RuntimeInstaller.compareVersions(installedDsh, v) > 0) {
+                                    pendingDowngrade = v
+                                    showDowngradeDialog = true
+                                } else {
+                                    pickDsh(v)
+                                }
+                            },
+                            onDownload = {
+                                if (dlBusy == null && installedDsh != null &&
+                                    RuntimeInstaller.compareVersions(installedDsh, dSel.version) > 0
+                                ) {
+                                    // 点下载时选的仍是比已装更旧的版本：走降级防护
+                                    pendingDowngrade = dSel.version
+                                    showDowngradeDialog = true
+                                } else if (dlBusy == null) {
+                                    dlBusy = "dsh"
+                                    downloadFromSettings("dsh")
+                                }
+                            },
+                        )
                         Spacer(Modifier.height(12.dp))
-                        SettingGroup {
-                            SettingRow(fg = fg, onClick = { if (!configChecking) refreshConfig() }) {
-                                Text("立即更新版本清单", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                                Text(if (configChecking) "检查中…" else "", color = sub, fontSize = 12.sp)
-                            }
-                        }
                         Text(configOrigin, color = sub, fontSize = 12.sp, modifier = Modifier.fillMaxWidth())
+                        dlStatus?.let {
+                            Spacer(Modifier.height(6.dp))
+                            Text(it, color = sub, fontSize = 12.sp, modifier = Modifier.fillMaxWidth())
+                        }
                     }
                 }
 
@@ -1373,7 +1438,10 @@ class MainActivity : ComponentActivity() {
         title: String,
         version: String, versions: List<String>,
         sources: List<String>, prefKey: String,
+        installed: String?, blocked: String?,
+        busy: Boolean, progress: Float?, stage: String,
         onPickVersion: (String) -> Unit,
+        onDownload: (() -> Unit)?,
     ) {
         val cardBg = if (appIsDark()) Color(0xFF141414) else Color(0xFFF5F5F5)
         val line = sub.copy(alpha = 0.35f)
@@ -1423,6 +1491,37 @@ class MainActivity : ComponentActivity() {
                         chosenHost = host
                         prefs.edit().putString(prefKey, host).apply()
                     }
+                }
+            }
+            // 就地下载区：所选版本与已安装不同（或下载进行中）时出现
+            if (busy || (installed != null && installed != version)) {
+                Spacer(Modifier.height(10.dp))
+                when {
+                    busy -> {
+                        val p = progress
+                        Column {
+                            if (p != null) {
+                                LinearProgressIndicator(
+                                    progress = { p }, modifier = Modifier.fillMaxWidth(),
+                                    color = Color(0xFF34C759), trackColor = line,
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = Color(0xFF34C759), trackColor = line,
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(if (stage.isNotEmpty()) stage else "下载中…", color = sub, fontSize = 12.sp)
+                        }
+                    }
+                    onDownload != null -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("本地 $installed", color = sub, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = onDownload, colors = ButtonDefaults.textButtonColors(contentColor = fg)) {
+                            Text("下载 $version", color = fg, fontSize = 13.sp)
+                        }
+                    }
+                    blocked != null -> Text("本地 $installed · $blocked", color = sub, fontSize = 12.sp)
                 }
             }
         }
