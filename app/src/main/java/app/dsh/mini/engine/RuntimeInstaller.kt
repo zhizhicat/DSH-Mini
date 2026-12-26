@@ -171,11 +171,14 @@ object RuntimeInstaller {
     /**
      * 下载运行时包 → 暂存目录解压 → 校验产物 → 原子换入 node/ 与 native/。
      * 任一环节失败（含换入失败自动回滚）都会清掉暂存与下载包，现有运行时与用户数据不动。
+     * 进度分两段上报：onDownloadProgress 覆盖下载（0→1），onExtractProgress 覆盖解压（0→1），
+     * 由调用方映射到不相交的区间，圆环一圈走完不回绕。
      */
     private fun stagedBundleSwap(
         l: Layout,
         sel: Selection,
-        onProgress: (Double) -> Unit,
+        onDownloadProgress: (Double) -> Unit,
+        onExtractProgress: (Double) -> Unit,
         onStage: (String) -> Unit,
     ) {
         l.tmpDir.mkdirs()
@@ -188,7 +191,7 @@ object RuntimeInstaller {
             for (src in sel.bundleSources) {
                 try {
                     onStage("下载运行时（${hostOf(src)}）")
-                    download(src, bundleTar, onProgress)
+                    download(src, bundleTar, onDownloadProgress)
                     ok = true
                     break
                 } catch (e: Exception) {
@@ -201,7 +204,7 @@ object RuntimeInstaller {
             onStage("解压运行时")
             stageDir.deleteRecursively()
             stageDir.mkdirs()
-            extractTarGz(bundleTar, stageDir, onProgress,
+            extractTarGz(bundleTar, stageDir, onExtractProgress,
                 { count -> onStage("解压运行时（$count 个文件）") })
 
             // 校验暂存产物：node 本体、库目录、native 缺一不可，不完整不换入
@@ -258,7 +261,11 @@ object RuntimeInstaller {
         onProgress: (Double) -> Unit,
         onStage: (String) -> Unit,
     ): Result<Unit> = runCatching {
-        stagedBundleSwap(l, sel, onProgress, onStage)
+        // 下载占前 85%，解压占后 15%：两段映射到不相交区间，环走一圈不回绕
+        stagedBundleSwap(l, sel,
+            { f -> onProgress(f * 0.85) },
+            { f -> onProgress(0.85 + f * 0.15) },
+            onStage)
         // 只换包不换内核：manifest 里的内核 spec 沿用已安装的，不跟着当前选择变
         val installedSpec = Regex("\"spec\": \"([^\"]+)\"")
             .find(runCatching { l.manifest.readText() }.getOrDefault(""))?.groupValues?.get(1)
@@ -449,8 +456,12 @@ object RuntimeInstaller {
             ensureBashRuntime(context, l)
             onProgress(0.05)
 
-            stagedBundleSwap(l, sel, { frac -> onProgress(0.05 + frac * 0.45) }, onStage)
-            onProgress(0.50)
+            // 同样一圈不回绕：下载 5%→45%，解压 45%→60%，内核安装无进度信号，60% 起静止到完成跳满
+            stagedBundleSwap(l, sel,
+                { frac -> onProgress(0.05 + frac * 0.40) },
+                { frac -> onProgress(0.45 + frac * 0.15) },
+                onStage)
+            onProgress(0.60)
 
             // 降级防护：手机上已装有更新的内核时拒绝安装旧版，必须先卸载运行时
             val selected = sel.dshSpec.substringAfterLast('@')
