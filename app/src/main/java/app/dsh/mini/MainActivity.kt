@@ -136,6 +136,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private var uiState by mutableStateOf(UiState.NotInstalled)
+    /** 上次全量安装没装完就退出了 App：首页显示「未完成 / 继续安装运行时」 */
+    private var pendingInstall by mutableStateOf(false)
     private var progress by mutableStateOf(0f)
     private var stage by mutableStateOf("")
     private var engineUrl by mutableStateOf<String?>(null)
@@ -295,6 +297,8 @@ class MainActivity : ComponentActivity() {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         uiState = if (RuntimeInstaller.isInstalled(layout)) UiState.IdleReady else UiState.NotInstalled
+        // 上次装到一半退出了：首页按钮变「继续安装运行时」，运行时包从断点续传
+        pendingInstall = RuntimeInstaller.hasPendingInstall(layout) && uiState == UiState.NotInstalled
         // 版本清单：先用缓存/内置（同步、离线可用），再后台三路竞速拉新
         loadLocalConfig()
         val settingsPrefs = getSharedPreferences("dsh_settings", MODE_PRIVATE)
@@ -478,8 +482,11 @@ class MainActivity : ComponentActivity() {
             withContext(Dispatchers.Main) {
                 if (r.isSuccess) {
                     uiState = UiState.IdleReady
+                    pendingInstall = false
                 } else {
                     uiState = UiState.NotInstalled
+                    // 标记仍在：下次进首页仍可「继续安装」
+                    pendingInstall = RuntimeInstaller.hasPendingInstall(layout)
                     lastError = r.exceptionOrNull()?.message ?: "安装失败"
                 }
             }
@@ -653,6 +660,7 @@ class MainActivity : ComponentActivity() {
         engineUrl = null
         lastError = null
         uiState = UiState.NotInstalled
+        pendingInstall = false
         lifecycleScope.launch(Dispatchers.IO) {
             layout.runtimeDir.deleteRecursively()
             layout.tmpDir.deleteRecursively()
@@ -766,7 +774,7 @@ class MainActivity : ComponentActivity() {
 
             // 环心主文本 / 副文本（安装中为灰色小字百分比）/ 环颜色
             val ringLabel = when (uiState) {
-                UiState.NotInstalled -> "未安装"
+                UiState.NotInstalled -> if (pendingInstall) "未完成" else "未安装"
                 UiState.Installing -> "安装中"
                 UiState.Starting -> "启动中"
                 UiState.Running -> "运行中"
@@ -859,7 +867,7 @@ class MainActivity : ComponentActivity() {
             Spacer(Modifier.height(22.dp))
 
             val primary: Pair<String, () -> Unit> = when (uiState) {
-                UiState.NotInstalled -> "安装运行时" to { installRuntime() }
+                UiState.NotInstalled -> (if (pendingInstall) "继续安装运行时" else "安装运行时") to { installRuntime() }
                 UiState.IdleReady -> "启动引擎" to { startEngine() }
                 UiState.Running -> "关闭引擎" to { stopEngine() }
                 UiState.Installing -> "安装运行时" to { }

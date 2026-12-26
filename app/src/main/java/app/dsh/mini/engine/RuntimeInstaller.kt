@@ -13,6 +13,7 @@ import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.json.JSONObject
 
 object RuntimeInstaller {
 
@@ -175,8 +176,68 @@ object RuntimeInstaller {
     val androidCompatShimPath: (Layout) -> File = { File(it.compatDir, "android-compat-shim.cjs") }
 
     /**
+     * 运行时包的断点记录（与 .part 文件同目录）：版本标签与总长度。
+     * 用户改选了别的 Node 版本（标签不同）则 .part 作废重下。
+     */
+    private fun partMeta(l: Layout, tag: String): JSONObject? = runCatching {
+        val o = JSONObject(File(l.tmpDir, "runtime-bundle.part.json").readText())
+        if (o.getString("tag") == tag) o else null
+    }.getOrNull()
+
+    /**
+     * 可续传下载：已有 .part 就带 Range 头从断点续传；源不认 Range（回 200）则清掉重来。
+     * 首次连接把标签与总长度记到 runtime-bundle.part.json；下完校验长度。
+     * 返回是否用到了续传段（调用方据此在解压失败时判断坏段）。
+     */
+    private fun downloadResumable(
+        l: Layout, tag: String, url: String, part: File, meta: JSONObject?, onFraction: (Double) -> Unit,
+    ): Boolean {
+        val have = if (meta != null && part.isFile) part.length() else 0L
+        val recorded = meta?.getLong("length") ?: -1L
+        if (have > 0 && have >= recorded) return true  // 记录显示已完整，直接交给解压校验
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15000
+        conn.readTimeout = 30000
+        conn.instanceFollowRedirects = true
+        if (have > 0) conn.setRequestProperty("Range", "bytes=$have-")
+        conn.connect()
+        if (have > 0 && conn.responseCode != 206) {
+            conn.disconnect()
+            part.delete()
+            return downloadResumable(l, tag, url, part, null, onFraction)
+        }
+        check(conn.responseCode in 200..299) { "download failed: HTTP ${conn.responseCode}" }
+        // Content-Range: bytes 1000-9999/10000 → 取总长；续传时缺这个头就不能用（206 的 Content-Length 只是剩余长度）
+        val total = if (have > 0) {
+            Regex("/(\\d+)\\s*$").find(conn.getHeaderField("Content-Range") ?: "")?.groupValues?.get(1)?.toLongOrNull()
+                ?: error("download resume: no Content-Range")
+        } else conn.contentLengthLong
+        check(total > 0) { "download failed: no length" }
+        File(l.tmpDir, "runtime-bundle.part.json").writeText(
+            JSONObject().put("tag", tag).put("length", total).put("url", url).toString()
+        )
+        conn.inputStream.use { input ->
+            FileOutputStream(part, have > 0).use { out ->
+                val buf = ByteArray(65536)
+                var read = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    read += n
+                    onFraction(((have + read).toDouble() / total).coerceIn(0.0, 1.0))
+                }
+            }
+        }
+        conn.disconnect()
+        check(part.length() == total) { "download incomplete: ${part.length()}/$total" }
+        return have > 0
+    }
+
+    /**
      * 下载运行时包 → 暂存目录解压 → 校验产物 → 原子换入 node/ 与 native/。
-     * 任一环节失败（含换入失败自动回滚）都会清掉暂存与下载包，现有运行时与用户数据不动。
+     * 下载支持断点续传：包落在 tmp/runtime-bundle.tar.gz.part，中途退出 App 下次从断点继续；
+     * 换入失败自动回滚旧目录，现有运行时与用户数据不动。
      * 进度分两段上报：onDownloadProgress 覆盖下载（0→1），onExtractProgress 覆盖解压（0→1），
      * 由调用方映射到不相交的区间，圆环一圈走完不回绕。
      */
@@ -190,71 +251,99 @@ object RuntimeInstaller {
         l.tmpDir.mkdirs()
         val stageDir = File(l.tmpDir, "bundle-staging")
         val bundleTar = File(l.tmpDir, "runtime-bundle.tar.gz")
+        val part = File(l.tmpDir, "runtime-bundle.tar.gz.part")
+        val partJson = File(l.tmpDir, "runtime-bundle.part.json")
+        // 改选了别的版本：旧 .part 作废
+        if (partMeta(l, sel.bundleTag) == null) { part.delete(); partJson.delete() }
         try {
-            onStage("下载运行时")
-            var lastErr: Exception? = null
-            var ok = false
-            for (src in sel.bundleSources) {
+            // 最多两轮：第一轮若用了续传段而解压失败（坏段），删 .part 从头再下一轮
+            var attempt = 0
+            while (true) {
+                attempt++
+                var lastErr: Exception? = null
+                var ok = false
+                var resumed = false
+                for (src in sel.bundleSources) {
+                    try {
+                        val m = partMeta(l, sel.bundleTag)
+                        val have = if (m != null && part.isFile) part.length() else 0L
+                        onStage(if (have > 0) "继续下载运行时（${hostOf(src)}，已有 $have 字节）" else "下载运行时（${hostOf(src)}）")
+                        resumed = downloadResumable(l, sel.bundleTag, src, part, m, onDownloadProgress)
+                        ok = true
+                        break
+                    } catch (e: Exception) {
+                        lastErr = e
+                        // 保留 .part 供下次续传；源不认 Range 的情况已在 downloadResumable 里清掉
+                    }
+                }
+                if (!ok) throw (lastErr ?: IllegalStateException("all download sources failed"))
+                bundleTar.delete()
+                check(part.renameTo(bundleTar)) { "下载包改名失败" }
+                partJson.delete()
                 try {
-                    onStage("下载运行时（${hostOf(src)}）")
-                    download(src, bundleTar, onDownloadProgress)
-                    ok = true
+                    onStage("解压运行时")
+                    stageDir.deleteRecursively()
+                    stageDir.mkdirs()
+                    extractTarGz(bundleTar, stageDir, onExtractProgress,
+                        { count -> onStage("解压运行时（$count 个文件）") })
+                    swapExtractedBundle(l, stageDir)
                     break
                 } catch (e: Exception) {
-                    lastErr = e
                     bundleTar.delete()
+                    if (resumed && attempt == 1) {
+                        // 续传段可能损坏：清掉从头再下一轮
+                        part.delete()
+                        partJson.delete()
+                        continue
+                    }
+                    throw e
                 }
             }
-            if (!ok) throw (lastErr ?: IllegalStateException("all download sources failed"))
-
-            onStage("解压运行时")
-            stageDir.deleteRecursively()
-            stageDir.mkdirs()
-            extractTarGz(bundleTar, stageDir, onExtractProgress,
-                { count -> onStage("解压运行时（$count 个文件）") })
-
-            // 校验暂存产物：node 本体、库目录、native 缺一不可，不完整不换入
-            val stageNode = File(stageDir, "node")
-            val stageNative = File(stageDir, "native")
-            val stageNodeBin = File(stageNode, "bin/node")
-            check(stageNodeBin.isFile && File(stageNode, "lib").isDirectory) {
-                "解压产物不完整：缺 node/bin/node 或 node/lib"
-            }
-            check(stageNative.isDirectory) { "解压产物不完整：缺 native/" }
-            // 可执行权限只补真正需要的二进制，避免逐文件 fork
-            for (bin in listOf(stageNodeBin, File(stageNode, "bin/corepack"))) {
-                if (bin.isFile) {
-                    ProcessBuilder("chmod", "0755", bin.absolutePath).start().waitFor()
-                }
-            }
-
-            // 原子换入：旧目录先挪开 → 新目录移入 → 删旧；移入失败回滚旧目录
-            l.runtimeDir.mkdirs()
-            val oldNode = File(l.tmpDir, "node.old")
-            val oldNative = File(l.tmpDir, "native.old")
-            oldNode.deleteRecursively()
-            oldNative.deleteRecursively()
-            val hadNode = l.nodeDir.isDirectory
-            val hadNative = l.nativeDir.isDirectory
-            if (hadNode) check(l.nodeDir.renameTo(oldNode)) { "旧 node 目录挪移失败" }
-            if (hadNative && !l.nativeDir.renameTo(oldNative)) {
-                if (hadNode) oldNode.renameTo(l.nodeDir)
-                error("旧 native 目录挪移失败")
-            }
-            if (!(stageNode.renameTo(l.nodeDir) && stageNative.renameTo(l.nativeDir))) {
-                l.nodeDir.deleteRecursively()
-                l.nativeDir.deleteRecursively()
-                if (hadNode) oldNode.renameTo(l.nodeDir)
-                if (hadNative) oldNative.renameTo(l.nativeDir)
-                error("新运行时换入失败，已回滚旧目录")
-            }
-            oldNode.deleteRecursively()
-            oldNative.deleteRecursively()
         } finally {
-            // 残留清理：暂存目录与下载包无论成败都清掉
+            // 残留清理：暂存目录与已解压的包无论成败都清掉；.part 保留给下次续传
             stageDir.deleteRecursively()
             bundleTar.delete()
         }
+    }
+
+    /** 校验暂存产物：node 本体、库目录、native 缺一不可，不完整不换入；然后原子换入（失败回滚旧目录） */
+    private fun swapExtractedBundle(l: Layout, stageDir: File) {
+        val stageNode = File(stageDir, "node")
+        val stageNative = File(stageDir, "native")
+        val stageNodeBin = File(stageNode, "bin/node")
+        check(stageNodeBin.isFile && File(stageNode, "lib").isDirectory) {
+            "解压产物不完整：缺 node/bin/node 或 node/lib"
+        }
+        check(stageNative.isDirectory) { "解压产物不完整：缺 native/" }
+        // 可执行权限只补真正需要的二进制，避免逐文件 fork
+        for (bin in listOf(stageNodeBin, File(stageNode, "bin/corepack"))) {
+            if (bin.isFile) {
+                ProcessBuilder("chmod", "0755", bin.absolutePath).start().waitFor()
+            }
+        }
+
+        // 原子换入：旧目录先挪开 → 新目录移入 → 删旧；移入失败回滚旧目录
+        l.runtimeDir.mkdirs()
+        val oldNode = File(l.tmpDir, "node.old")
+        val oldNative = File(l.tmpDir, "native.old")
+        oldNode.deleteRecursively()
+        oldNative.deleteRecursively()
+        val hadNode = l.nodeDir.isDirectory
+        val hadNative = l.nativeDir.isDirectory
+        if (hadNode) check(l.nodeDir.renameTo(oldNode)) { "旧 node 目录挪移失败" }
+        if (hadNative && !l.nativeDir.renameTo(oldNative)) {
+            if (hadNode) oldNode.renameTo(l.nodeDir)
+            error("旧 native 目录挪移失败")
+        }
+        if (!(stageNode.renameTo(l.nodeDir) && stageNative.renameTo(l.nativeDir))) {
+            l.nodeDir.deleteRecursively()
+            l.nativeDir.deleteRecursively()
+            if (hadNode) oldNode.renameTo(l.nodeDir)
+            if (hadNative) oldNative.renameTo(l.nativeDir)
+            error("新运行时换入失败，已回滚旧目录")
+        }
+        oldNode.deleteRecursively()
+        oldNative.deleteRecursively()
     }
 
     /**
@@ -336,6 +425,17 @@ object RuntimeInstaller {
 
     fun isInstalled(l: Layout): Boolean =
         l.bashBin.isFile && l.nodeBin.isFile && l.npmCli.isFile && l.kernelBin.isFile
+
+    /**
+     * 未完成的安装标记（tmp/pending-install.json）：全量安装开始时写入、成功时清除。
+     * 装到一半退出 App，下次进首页按钮变「继续安装运行时」；卸载运行时会连 tmp/ 一起清掉。
+     */
+    fun hasPendingInstall(l: Layout): Boolean = File(l.tmpDir, "pending-install.json").isFile
+    fun setPendingInstall(l: Layout) {
+        l.tmpDir.mkdirs()
+        File(l.tmpDir, "pending-install.json").writeText("pending")
+    }
+    fun clearPendingInstall(l: Layout) { File(l.tmpDir, "pending-install.json").delete() }
 
     /**
      * 版本号比较（a 大返回正数，相等 0）：主版本号按数字比；带预发布后缀的低于同号正式版；
@@ -602,6 +702,7 @@ object RuntimeInstaller {
             l.dshHome.mkdirs()
             l.workspaceDir.mkdirs()
             l.tmpDir.mkdirs()
+            setPendingInstall(l)
             onStage("释放 bash")
             ensureBashRuntime(context, l)
             onProgress(0.05)
@@ -624,7 +725,7 @@ object RuntimeInstaller {
             onProgress(1.0)
 
             writeManifest(l, sel.dshSpec, sel.bundleTag)
-        }
+        }.onSuccess { clearPendingInstall(l) }
 
     private fun hostOf(url: String): String =
         runCatching { URL(url).host }.getOrDefault(url)
