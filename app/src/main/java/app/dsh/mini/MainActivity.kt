@@ -330,7 +330,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val vc = appVersionCode()
             val cached = RuntimeConfig.cached(layout, vc)
-            val local = cached ?: runCatching { RuntimeConfig.builtin(this@MainActivity, vc) }.getOrNull()
+            val local = RuntimeConfig.local(this@MainActivity, layout, vc)
             val r = RuntimeConfig.refresh(local, vc)
             configOrigin = when (r) {
                 is RuntimeConfig.FetchResult.Updated -> {

@@ -75,9 +75,18 @@ object RuntimeConfig {
         runCatching { File(l.filesDir, CACHE_NAME).writeText(text) }
     }
 
-    /** 不联网：缓存优先，其次内置默认 */
-    fun local(context: Context, l: RuntimeInstaller.Layout, appVersionCode: Int): Config =
-        cached(l, appVersionCode) ?: builtin(context, appVersionCode)
+    /**
+     * 本地可用的最新清单（不联网）：缓存与 APK 内置取版本更高的那份。
+     * APK 升级常伴随清单新增字段（如 v104 的锁文件地址），旧缓存会遮蔽内置的新清单，
+     * 只认缓存会让升级后的首次安装拿不到新字段（v104 真机实证）。
+     */
+    fun local(context: Context, l: RuntimeInstaller.Layout, appVersionCode: Int): Config? {
+        val c = cached(l, appVersionCode)
+        val b = runCatching { builtin(context, appVersionCode) }.getOrNull()
+        if (c == null) return b
+        if (b != null && b.configVersion > c.configVersion) return b
+        return c
+    }
 
     sealed class FetchResult {
         /** 拉到了更新的配置（text 是原文，用于落盘缓存） */
