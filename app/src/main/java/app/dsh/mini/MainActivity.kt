@@ -1086,7 +1086,7 @@ class MainActivity : ComponentActivity() {
         fun renderLogs(files: List<File>): String {
             val head = if (logLive) {
                 "阶段：$stage    进度：${(progress * 100).toInt()}%\n" +
-                    "npm 段：${RuntimeInstaller.npmPhase}    已装/总数：${RuntimeInstaller.npmAdded}/${RuntimeInstaller.npmTotal}\n\n"
+                    "npm 段：${RuntimeInstaller.npmPhase}    已下载：${RuntimeInstaller.npmFetched}    已解包/总数：${RuntimeInstaller.npmAdded}/${RuntimeInstaller.npmTotal}\n\n"
             } else ""
             return head + files.joinToString("\n\n") { f ->
                 "==== ${f.name} ====\n" + runCatching {

@@ -2,6 +2,7 @@ package app.dsh.mini.engine
 
 import android.content.Context
 import java.io.BufferedInputStream
+import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
 import java.io.FileOutputStream
@@ -9,6 +10,7 @@ import java.io.FileWriter
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 
@@ -441,7 +443,8 @@ object RuntimeInstaller {
     /** 诊断页实时日志头部展示的 npm 安装实时状态 */
     var npmPhase = "idle"   // idle | dry-run | install
     var npmTotal = -1       // 预解析得到的总包数（-1 = 尚未解析完）
-    var npmAdded = 0        // 正式安装已收到的 add 行计数
+    var npmAdded = 0        // 正式安装已解包的 add 行计数
+    var npmFetched = 0      // 正式安装已下载的压缩包计数（stderr 的 .tgz 抓取行）
 
     /**
      * npm 安装 DSH 内核到指定 prefix，进度为真实包计数：
@@ -526,16 +529,46 @@ object RuntimeInstaller {
                     runCatching { dryErrFile.readText().trim().takeLast(600) }.getOrDefault("")
             }
 
-            // 2) 正式安装：逐行读 stdout，add 行计数 = 真实进度；stderr 单线程排空防管道塞死
+            // 2) 正式安装：两个真实计数——下载阶段数 stderr 的 .tgz 抓取行（每个压缩包下完记一行），
+            //    解包阶段数 stdout 的 add 行；环的安装段前半=下载/总数，后半=解包/总数。
+            //    npm 先下完所有压缩包再统一解包，所以只看 add 行会在下载期完全不动（v105 真机实证）。
+            //    stderr 逐行排空防管道塞死；没有新行的间隙进度就停在那里
             npmPhase = "install"
             npmAdded = 0
-            onStage("安装 DSH 内核（${RuntimeConfig.hostOf(sel.npmRegistry)}）")
+            npmFetched = 0
+            val tgzLine = Regex("http fetch GET 200 \\S+\\.tgz")
+            val fetched = AtomicInteger(0)
+            val added = AtomicInteger(0)
+            fun installProgress() {
+                if (total <= 0) return
+                val f = fetched.get().coerceAtMost(total).toDouble()
+                val a = added.get().coerceAtMost(total).toDouble()
+                onNpmProgress((f + a) / (2.0 * total))
+            }
+            onStage("下载内核依赖包（0/$total）")
             val npmProc = ProcessBuilder(npmBaseArgs(l, sel) + listOf(
-                "install", "--prefix", prefix.absolutePath, sel.dshSpec,
+                "install", "--prefix", prefix.absolutePath, "--loglevel", "http", sel.dshSpec,
             )).apply { applyNpmEnv(this, l) }.start()
-            val errT = Thread { runCatching { npmProc.errorStream.copyTo(FileOutputStream(errFile, true)) } }
+            val errT = Thread {
+                runCatching {
+                    BufferedReader(npmProc.errorStream.reader()).use { r ->
+                        BufferedWriter(FileWriter(errFile, true)).use { w ->
+                            r.forEachLine { line ->
+                                w.write(line)
+                                w.newLine()
+                                w.flush()
+                                if (tgzLine.containsMatchIn(line)) {
+                                    val n = fetched.incrementAndGet()
+                                    npmFetched = n
+                                    onStage("下载内核依赖包（$n/$total）")
+                                    installProgress()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             errT.start()
-            var added = 0
             BufferedWriter(FileWriter(logFile, true)).use { log ->
                 log.write("[预解析总包数 $total]")
                 log.newLine()
@@ -544,16 +577,17 @@ object RuntimeInstaller {
                         log.write(line)
                         log.newLine()
                         if (total > 0 && addLine.containsMatchIn(line)) {
-                            added++
-                            npmAdded = added
-                            onNpmProgress((added.toDouble() / total).coerceIn(0.0, 1.0))
+                            val n = added.incrementAndGet()
+                            npmAdded = n
+                            onStage("解包内核依赖（$n/$total）")
+                            installProgress()
                         }
                     }
                 }
             }
             val code = npmProc.waitFor()
             errT.join()
-            FileWriter(logFile, true).use { it.write("[install 退出码 $code] add 行计数 $added\n") }
+            FileWriter(logFile, true).use { it.write("[install 退出码 $code] 下载 ${fetched.get()} add 行 ${added.get()}\n") }
             check(code == 0) { npmFailureMessage(l, code) }
         } finally {
             npmPhase = "idle"
