@@ -2,8 +2,10 @@ package app.dsh.mini.engine
 
 import android.content.Context
 import java.io.BufferedInputStream
+import java.io.BufferedWriter
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FileWriter
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -391,57 +393,105 @@ object RuntimeInstaller {
         check(installedDsh == null || compareVersions(installedDsh, selected) <= 0) {
             "DSH $selected 比已安装的 $installedDsh 旧，降级需要先卸载运行时"
         }
-        onProgress(0.1)
-        npmInstallKernel(l, l.dshDir, sel, onStage)
+        onProgress(0.05)
+        npmInstallKernel(l, l.dshDir, sel, onStage) { f -> onProgress(0.05 + f * 0.95) }
         check(l.kernelBin.isFile) { "内核安装后未找到 @deepseek-ai/dsh/lib/bin.js" }
         onProgress(1.0)
         writeManifest(l, sel.dshSpec, sel.bundleTag)
     }
 
-    /** npm 安装 DSH 内核到指定 prefix；退出码非 0 抛异常，日志落 tmp/npm-install.{log,err}。 */
-    private fun npmInstallKernel(l: Layout, prefix: File, sel: Selection, onStage: (String) -> Unit) {
+    /** npm 公共环境：PATH/库路径/缓存/CA（证书见 writeSystemCaBundle） */
+    private fun applyNpmEnv(p: ProcessBuilder, l: Layout) {
+        p.environment()["PATH"] = "${l.nodeBin.parentFile.absolutePath}:${l.binDir.absolutePath}:/system/bin:/system/xbin"
+        p.environment()["LD_LIBRARY_PATH"] = ldLibraryPath(l)
+        p.environment()["HOME"] = l.dshHome.absolutePath
+        p.environment()["TMPDIR"] = l.tmpDir.absolutePath
+        // npm 缓存不落在 dsh-home（那里只放用户数据）
+        p.environment()["npm_config_cache"] = l.npmCacheDir.absolutePath
+        // HTTPS 证书验证用系统 CA（见 writeSystemCaBundle）
+        writeSystemCaBundle(l)?.let { ca ->
+            p.environment()["SSL_CERT_FILE"] = ca.absolutePath
+            p.environment()["NODE_EXTRA_CA_CERTS"] = ca.absolutePath
+        }
+    }
+
+    private fun npmBaseArgs(l: Layout, sel: Selection) = listOf(
+        l.nodeBin.absolutePath, l.npmCli.absolutePath,
+        "--registry", sel.npmRegistry,
+        "--no-audit", "--no-fund", "--loglevel", "notice",
+        // Android 无编译器：跳过原生模块安装脚本（如 koffi 需本地编译，无 Android 预编译包）。
+        // 缺失的原生功能到运行时才暴露，不阻塞内核安装
+        "--ignore-scripts",
+    )
+
+    private fun npmFailureMessage(l: Layout, code: Int): String {
+        val errTail = runCatching {
+            File(l.tmpDir, "npm-install.err").readText().trim().takeLast(600)
+        }.getOrDefault("")
+        val outTail = runCatching {
+            File(l.tmpDir, "npm-install.log").readText().trim().takeLast(400)
+        }.getOrDefault("")
+        return "npm install failed (exit $code)" +
+            (if (errTail.isNotEmpty()) "\n----\n$errTail" else "") +
+            (if (outTail.isNotEmpty()) "\n----\n$outTail" else "")
+    }
+
+    /**
+     * npm 安装 DSH 内核到指定 prefix，进度为真实包计数：
+     * 先 --dry-run 预解析拿总包数 N（元数据进 npm 缓存，正式安装复用，不下包），
+     * 正式安装解析逐包 "add" 行上报 已装/N；没有新行的间隙进度就停在那里，不放假进度。
+     * 退出码非 0 抛异常，日志落 tmp/npm-install.{log,err}。
+     */
+    private fun npmInstallKernel(
+        l: Layout, prefix: File, sel: Selection,
+        onStage: (String) -> Unit, onNpmProgress: (Double) -> Unit,
+    ) {
         prefix.mkdirs()
+        val logFile = File(l.tmpDir, "npm-install.log")
+        val errFile = File(l.tmpDir, "npm-install.err")
+        logFile.delete()
+        errFile.delete()
+        val addLine = Regex("^\\s*add\\s+\\S")
+
+        // 1) 预解析：dry-run 数 add 行得总包数 N；失败即依赖不可解析，快败
+        onStage("解析内核依赖（${RuntimeConfig.hostOf(sel.npmRegistry)}）")
+        val dryProc = ProcessBuilder(npmBaseArgs(l, sel) + listOf(
+            "install", "--prefix", prefix.absolutePath, "--dry-run", sel.dshSpec,
+        )).apply { applyNpmEnv(this, l) }.start()
+        Thread { runCatching { dryProc.errorStream.copyTo(FileOutputStream(errFile, true)) } }.start()
+        var total = 0
+        dryProc.inputStream.bufferedReader().useLines { lines ->
+            lines.forEach { if (addLine.containsMatchIn(it)) total++ }
+        }
+        val dryCode = dryProc.waitFor()
+        check(dryCode == 0) {
+            "依赖解析失败 (exit $dryCode)\n----\n" +
+                runCatching { errFile.readText().trim().takeLast(600) }.getOrDefault("")
+        }
+
+        // 2) 正式安装：逐行读 stdout，add 行计数 = 真实进度；stderr 单线程排空防管道塞死
         onStage("安装 DSH 内核（${RuntimeConfig.hostOf(sel.npmRegistry)}）")
-        // 清空上次安装的日志，避免 append 模式累积旧错误混淆诊断
-        File(l.tmpDir, "npm-install.log").delete()
-        File(l.tmpDir, "npm-install.err").delete()
-        val npm = ProcessBuilder(
-            l.nodeBin.absolutePath, l.npmCli.absolutePath,
-            "install", "--prefix", prefix.absolutePath,
-            "--registry", sel.npmRegistry,
-            sel.dshSpec,
-            "--no-audit", "--no-fund", "--loglevel", "error",
-            // Android 无编译器：跳过原生模块安装脚本（如 koffi 需本地编译，无 Android 预编译包）。
-            // 缺失的原生功能到运行时才暴露，不阻塞内核安装
-            "--ignore-scripts",
-        ).apply {
-            environment()["PATH"] = "${l.nodeBin.parentFile.absolutePath}:${l.binDir.absolutePath}:/system/bin:/system/xbin"
-            environment()["LD_LIBRARY_PATH"] = ldLibraryPath(l)
-            environment()["HOME"] = l.dshHome.absolutePath
-            environment()["TMPDIR"] = l.tmpDir.absolutePath
-            // npm 缓存不落在 dsh-home（那里只放用户数据）
-            environment()["npm_config_cache"] = l.npmCacheDir.absolutePath
-            // HTTPS 证书验证用系统 CA（见 writeSystemCaBundle）
-            writeSystemCaBundle(l)?.let { ca ->
-                environment()["SSL_CERT_FILE"] = ca.absolutePath
-                environment()["NODE_EXTRA_CA_CERTS"] = ca.absolutePath
+        val npmProc = ProcessBuilder(npmBaseArgs(l, sel) + listOf(
+            "install", "--prefix", prefix.absolutePath, sel.dshSpec,
+        )).apply { applyNpmEnv(this, l) }.start()
+        val errT = Thread { runCatching { npmProc.errorStream.copyTo(FileOutputStream(errFile, true)) } }
+        errT.start()
+        var added = 0
+        BufferedWriter(FileWriter(logFile, true)).use { log ->
+            npmProc.inputStream.bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    log.write(line)
+                    log.newLine()
+                    if (total > 0 && addLine.containsMatchIn(line)) {
+                        added++
+                        onNpmProgress((added.toDouble() / total).coerceIn(0.0, 1.0))
+                    }
+                }
             }
         }
-        val npmProc = npm.start()
-        npmProc.inputStream.use { it.copyTo(FileOutputStream(File(l.tmpDir, "npm-install.log"))) }
-        npmProc.errorStream.use { it.copyTo(FileOutputStream(File(l.tmpDir, "npm-install.err"), true)) }
         val code = npmProc.waitFor()
-        check(code == 0) {
-            val errTail = runCatching {
-                File(l.tmpDir, "npm-install.err").readText().trim().takeLast(600)
-            }.getOrDefault("")
-            val outTail = runCatching {
-                File(l.tmpDir, "npm-install.log").readText().trim().takeLast(400)
-            }.getOrDefault("")
-            "npm install failed (exit $code)" +
-                (if (errTail.isNotEmpty()) "\n----\n$errTail" else "") +
-                (if (outTail.isNotEmpty()) "\n----\n$outTail" else "")
-        }
+        errT.join()
+        check(code == 0) { npmFailureMessage(l, code) }
     }
 
     fun install(
@@ -456,7 +506,7 @@ object RuntimeInstaller {
             ensureBashRuntime(context, l)
             onProgress(0.05)
 
-            // 同样一圈不回绕：下载 5%→45%，解压 45%→60%，内核安装无进度信号，60% 起静止到完成跳满
+            // 同样一圈不回绕：下载 5%→45%，解压 45%→60%，内核安装按包计数真实爬升 60%→100%
             stagedBundleSwap(l, sel,
                 { frac -> onProgress(0.05 + frac * 0.40) },
                 { frac -> onProgress(0.45 + frac * 0.15) },
@@ -470,7 +520,7 @@ object RuntimeInstaller {
                 "DSH $selected 比已安装的 $installedDsh 旧，降级需要先卸载运行时"
             }
 
-            npmInstallKernel(l, l.dshDir, sel, onStage)
+            npmInstallKernel(l, l.dshDir, sel, onStage) { f -> onProgress(0.60 + f * 0.40) }
             onProgress(1.0)
 
             writeManifest(l, sel.dshSpec, sel.bundleTag)

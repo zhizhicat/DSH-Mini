@@ -477,16 +477,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        // npm install 段无真实进度信号（--loglevel error 不输出进度）：
-        // 从 60% 起按时间渐近爬向 95%，完成时由 install 回调精确置 100%
-        lifecycleScope.launch(Dispatchers.Main) {
-            while (uiState == UiState.Installing) {
-                if (stage.startsWith("安装 DSH 内核") && progress < 0.95f) {
-                    progress += (0.95f - progress) * 0.02f
-                }
-                delay(150)
-            }
-        }
     }
 
     private fun startEngine() {
