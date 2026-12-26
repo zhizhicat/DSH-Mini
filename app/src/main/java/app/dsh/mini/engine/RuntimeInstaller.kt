@@ -510,7 +510,7 @@ object RuntimeInstaller {
         p.environment()["LD_LIBRARY_PATH"] = ldLibraryPath(l)
         p.environment()["HOME"] = l.dshHome.absolutePath
         p.environment()["TMPDIR"] = l.tmpDir.absolutePath
-        // npm 缓存不落在 dsh-home（那里只放用户数据）
+        // npm 缓存不落在 dsh-home（那里只放用户数据）；内核装成功后整目录清掉（见 npmInstallKernel）
         p.environment()["npm_config_cache"] = l.npmCacheDir.absolutePath
         // HTTPS 证书验证用系统 CA（见 writeSystemCaBundle）
         writeSystemCaBundle(l)?.let { ca ->
@@ -689,6 +689,11 @@ object RuntimeInstaller {
             errT.join()
             FileWriter(logFile, true).use { it.write("[install 退出码 $code] 下载 ${fetched.get()} add 行 ${added.get()}\n") }
             check(code == 0) { npmFailureMessage(l, code) }
+
+            // 装成功即清 npm 缓存（约 200+MB 压缩包）：他定的「下载成功后自动删缓存」。
+            // 锁文件另行下发，下次安装解析仍走锁、不经缓存；失败时缓存保留供续传
+            onStage("清理 npm 缓存")
+            runCatching { l.npmCacheDir.deleteRecursively() }
         } finally {
             npmPhase = "idle"
         }
