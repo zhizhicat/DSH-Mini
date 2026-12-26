@@ -42,6 +42,8 @@ object RuntimeInstaller {
         val dshSpec: String,
         val bundleSources: List<String>,
         val npmRegistry: String,
+        /** 内核依赖锁文件地址（按版本）；空 = 无锁文件，安装时现场解析（慢路） */
+        val lockSources: List<String> = emptyList(),
     )
 
     /** 配置不可用时的内置默认选择 */
@@ -464,6 +466,27 @@ object RuntimeInstaller {
         dryErrFile.delete()
         val addLine = Regex("^\\s*add\\s+\\S")
         try {
+            // 0) 依赖锁文件：锁里有整棵依赖树，npm 不必再逐包拉元数据（手机上几分钟 → 秒级）。
+            //    多源依次尝试；都拿不到就不写锁，走现场解析的慢路，不影响可用性
+            var lockNote = "无锁文件地址，现场解析依赖"
+            if (sel.lockSources.isNotEmpty()) {
+                onStage("下载依赖锁文件")
+                val lockTmp = File(l.tmpDir, "package-lock.download")
+                for (url in sel.lockSources) {
+                    val ok = runCatching {
+                        download(url, lockTmp) {}
+                        val text = lockTmp.readText(Charsets.UTF_8)
+                        // 只认带 packages 表的合法锁文件；坏文件交给 npm 只会报错，不如不写
+                        check(text.contains("\"packages\""))
+                        File(prefix, "package-lock.json").writeText(text)
+                        true
+                    }.getOrDefault(false)
+                    if (ok) { lockNote = "已使用锁文件（${RuntimeConfig.hostOf(url)}）"; break }
+                }
+                lockTmp.delete()
+            }
+            FileWriter(dryLogFile, true).use { it.write("[锁文件] $lockNote\n") }
+
             // 1) 预解析：dry-run 数 add 行得总包数 N；失败即依赖不可解析，快败
             npmPhase = "dry-run"
             onStage("解析内核依赖（${RuntimeConfig.hostOf(sel.npmRegistry)}）")

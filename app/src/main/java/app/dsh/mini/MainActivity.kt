@@ -384,6 +384,7 @@ class MainActivity : ComponentActivity() {
             dshSpec = "@deepseek-ai/dsh@${d.version}",
             bundleSources = RuntimeConfig.ordered(cfg.bundleUrls(n.bundleTag), probeLatency, chosenSourceHost("bundle_source")),
             npmRegistry = registries.first(),
+            lockSources = cfg.lockUrls(d.version),
         )
     }
 
@@ -817,6 +818,20 @@ class MainActivity : ComponentActivity() {
                         Text(ringSub, color = sub, fontSize = 12.sp)
                     }
                 }
+            }
+
+            // 安装中：环下一行阶段文字——百分比只说走到哪，这行说现在在干什么
+            if (uiState == UiState.Installing) {
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    stage,
+                    color = sub,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(0.86f),
+                )
             }
 
             // 异常时环下一句人话提示，点击看完整报错链路

@@ -21,7 +21,8 @@ object RuntimeConfig {
 
     data class NodeEntry(val version: String, val bundleTag: String)
     data class DshEntry(val version: String, val published: String, val node: String)
-    data class Sources(val bundle: List<String>, val npmRegistry: List<String>)
+    /** lock：内核依赖锁文件地址模板（带 {version}），旧配置没有该字段时为空 → 安装时现场解析 */
+    data class Sources(val bundle: List<String>, val npmRegistry: List<String>, val lock: List<String> = emptyList())
     data class Config(
         val configVersion: Int,
         val schema: Int,
@@ -37,6 +38,10 @@ object RuntimeConfig {
         /** 运行时包地址：配置里的模板带 {tag}，按所选 Node 的包标签替换 */
         fun bundleUrls(tag: String): List<String> =
             sources.bundle.map { it.replace("{tag}", tag) }
+
+        /** 内核依赖锁文件地址：模板带 {version}，按所选 DSH 版本替换 */
+        fun lockUrls(version: String): List<String> =
+            sources.lock.map { it.replace("{version}", version) }
     }
 
     private const val SCHEMA = 1
@@ -122,7 +127,8 @@ object RuntimeConfig {
         val minApp = o.getInt("minAppVersion")
         check(minApp <= appVersionCode) { "config needs app >= $minApp" }
         val src = o.getJSONObject("sources")
-        fun strings(key: String) = src.getJSONArray(key).let { a -> List(a.length()) { a.getString(it) } }
+        // 可选数组：字段缺失返回空表（旧配置没有 lock 字段时不能解析失败）
+        fun strings(key: String) = src.optJSONArray(key)?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
         val n = o.getJSONArray("node").let { a ->
             List(a.length()) { i ->
                 val e = a.getJSONObject(i)
@@ -137,7 +143,7 @@ object RuntimeConfig {
         }
         check(n.isNotEmpty() && d.isNotEmpty()) { "config has no versions" }
         val def = o.getJSONObject("default")
-        return Config(o.optInt("configVersion", 0), SCHEMA, minApp, Sources(strings("bundle"), strings("npmRegistry")),
+        return Config(o.optInt("configVersion", 0), SCHEMA, minApp, Sources(strings("bundle"), strings("npmRegistry"), strings("lock")),
             def.getString("node"), def.getString("dsh"), n, d)
     }
 

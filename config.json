@@ -1,5 +1,5 @@
 {
-  "configVersion": 3,
+  "configVersion": 4,
   "schema": 1,
   "minAppVersion": 92,
   "sources": {
@@ -13,6 +13,11 @@
       "https://mirrors.huaweicloud.com/repository/npm",
       "https://mirrors.cloud.tencent.com/npm",
       "https://registry.npmjs.org"
+    ],
+    "lock": [
+      "https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json",
+      "https://ghproxy.net/https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json",
+      "https://gh-proxy.com/https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json"
     ]
   },
   "default": {
