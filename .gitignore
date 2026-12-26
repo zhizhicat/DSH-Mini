@@ -1,0 +1,25 @@
+# Android
+*.apk.id
+*.iml
+.gradle/
+local.properties
+.idea/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Node (engine runtime artifacts, never commit)
+node_modules/
+
+# OS
+.DS_Store
+
+# 签名与密钥永不进仓库（密钥放在仓库同级的 DSH-Mini-signing/，见 PROJECT-RULES.md 第 3 节）
+*.jks
+*.keystore
+signing.properties
+DSH-Mini-signing/
+
+# Kotlin 构建缓存
+.kotlin/

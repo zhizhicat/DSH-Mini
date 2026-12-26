@@ -1,0 +1,10 @@
+# 脱敏检查的放行清单：每行 = 文件路径|整行正则（文件路径按原样写，正则只匹配行内容）。
+# 只写确认过的误报，并在日记里记一笔。
+# 规矩文档与放行清单本身在描述这些关键字
+PROJECT-RULES.md|keystore|storePassword|keyPassword
+tools/release/prepush-allowlist|keystore
+.gitignore|\*\.keystore
+# 构建脚本只读取口令的属性名，不含口令本身
+app/build.gradle.kts|signingProps\.getProperty
+# 检查脚本自己列出的关键字
+tools/release/prepush_check.py|^\s+r"(keystore|storePassword|keyPassword|PRIVATE KEY|ghp_|github_pat_|/home/z)

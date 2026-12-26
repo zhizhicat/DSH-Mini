@@ -1,0 +1,57 @@
+{
+  "packages": {
+    "nodejs-lts": "24.24.0-1",
+    "libc++": "30",
+    "openssl": "1:4.1.1",
+    "c-ares": "1.34.9",
+    "libicu": "79.1",
+    "libsqlite": "3.55.0",
+    "zlib": "1.4"
+  },
+  "libs": [
+    "libc++_shared.so",
+    "libcares.so",
+    "libcrypto.so.4",
+    "libicudata.so.79",
+    "libicui18n.so.79",
+    "libicuuc.so.79",
+    "libsqlite3.so",
+    "libssl.so.4",
+    "libz.so.1"
+  ],
+  "system_libs": [
+    "libc.so",
+    "libdl.so",
+    "libm.so"
+  ],
+  "hardcoded_termux_paths_in_node": [
+    "/data/data/com.termux/files/home",
+    "/data/data/com.termux/files/usr\",",
+    "/data/data/com.termux/files/usr/bin/bash",
+    "/data/data/com.termux/files/usr/bin/login",
+    "/data/data/com.termux/files/usr/bin/sh';",
+    "/data/data/com.termux/files/usr/include\"",
+    "/data/data/com.termux/files/usr/include\",",
+    "/data/data/com.termux/files/usr/lib",
+    "/data/data/com.termux/files/usr/lib\",",
+    "/data/data/com.termux/files/usr/tmp",
+    "/data/data/com.termux/files/usr/tmp';",
+    "/data/data/com.termux/files/usr/tmp/__v8_gc__",
+    "/data/data/com.termux/files/usr/tmp/tmpfile.%d-%u"
+  ],
+  "node_sha256": "112f8320a4f414579934dd01d77ac2bc0988ff97a429d1452fe67f651a5cf627",
+  "lib_sha256": {
+    "libc++_shared.so": "05bef9d3901910c3ff8ab450b03bc8b28383d363a2290f2f7b9aed7331ea6ff7",
+    "libcares.so": "35a3dc973a830057bb24d37c3ebef04a8b7e807df7f5a24eede3e2b99d3dfd35",
+    "libcrypto.so.4": "27a9916ac89b8dc5c1971d77a79675089571c3376db468f99c031b55d0293c69",
+    "libicudata.so.79": "2d400e6194396f33fef36e7e6f284b4b9cb70fbd87c027273415862bbb6bb2fe",
+    "libicui18n.so.79": "1fa0fa1585efd24270bb45acf6a21978c985c43cd240279df47ad869f636b0c7",
+    "libicuuc.so.79": "95c9532a159c1e1736ed84d7c075aa6edc447a39c231465c2d3c68fe83f1b10e",
+    "libsqlite3.so": "b558163958f52a8c7d698ff715ca4050830ee4d46a348518f26ccb20893adc2b",
+    "libssl.so.4": "a0ec81f7b318a2713c9fc6ea90e23e58e1d18c79423a6a9f70cfc0f1eacb2c7a",
+    "libz.so.1": "df5e95e3ea1ffb8f2e0dcebfc43a6c0824b6aebec11752ad8f8764123e24f8a6"
+  },
+  "bundle_sha256": "7c4b1719522515d5e7edef55e4b8bb4d0d65ffd97d808a9adaf8b6af288a2296",
+  "bundle_bytes": 39015662,
+  "kept_from_old_bundle": 2183
+}
