@@ -1033,6 +1033,8 @@ class MainActivity : ComponentActivity() {
         BackHandler(enabled = section != null) { closeSection() }
         var logTitle by remember { mutableStateOf("") }
         var logBody by remember { mutableStateOf("") }
+        var logFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+        var logLive by remember { mutableStateOf(false) }
         // 下载源与版本页：选了比已安装更旧的 DSH 版本时先确认卸载
         var showDowngradeDialog by remember { mutableStateOf(false) }
         var pendingDowngrade by remember { mutableStateOf<String?>(null) }
@@ -1060,14 +1062,32 @@ class MainActivity : ComponentActivity() {
             }.getOrNull() ?: "0.0.1"
         }
 
-        fun openLog(title: String, files: List<File>) {
-            logTitle = title
-            logBody = files.joinToString("\n\n") { f ->
+        fun renderLogs(files: List<File>): String {
+            val head = if (logLive) {
+                "阶段：$stage    进度：${(progress * 100).toInt()}%\n" +
+                    "npm 段：${RuntimeInstaller.npmPhase}    已装/总数：${RuntimeInstaller.npmAdded}/${RuntimeInstaller.npmTotal}\n\n"
+            } else ""
+            return head + files.joinToString("\n\n") { f ->
                 "==== ${f.name} ====\n" + runCatching {
                     f.readText().trim().takeLast(3000).ifBlank { "(空)" }
                 }.getOrDefault("(不存在)")
             }
+        }
+
+        fun openLog(title: String, files: List<File>, live: Boolean = false) {
+            logTitle = title
+            logFiles = files
+            logLive = live
+            logBody = renderLogs(files)
             showLogDialog = true
+        }
+
+        // 实时日志：弹窗打开期间每秒重读文件与 npm 实时计数（复制按钮拿到的也是当下快照）
+        LaunchedEffect(showLogDialog, logLive) {
+            while (showLogDialog && logLive) {
+                delay(1000)
+                logBody = renderLogs(logFiles)
+            }
         }
 
         Column(
@@ -1254,10 +1274,12 @@ class MainActivity : ComponentActivity() {
 
                 if (section == "诊断") SettingGroup {
                 SettingRow(fg = fg, onClick = {
-                    openLog("安装日志", listOf(
+                    openLog("安装日志（实时）", listOf(
+                        File(layout.tmpDir, "npm-dryrun.log"),
+                        File(layout.tmpDir, "npm-dryrun.err"),
                         File(layout.tmpDir, "npm-install.log"),
                         File(layout.tmpDir, "npm-install.err"),
-                    ))
+                    ), live = true)
                 }) {
                     Text("安装日志", color = fg, fontSize = 14.sp)
                 }

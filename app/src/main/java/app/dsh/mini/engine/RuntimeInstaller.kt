@@ -436,11 +436,18 @@ object RuntimeInstaller {
             (if (outTail.isNotEmpty()) "\n----\n$outTail" else "")
     }
 
+    /** 诊断页实时日志头部展示的 npm 安装实时状态 */
+    var npmPhase = "idle"   // idle | dry-run | install
+    var npmTotal = -1       // 预解析得到的总包数（-1 = 尚未解析完）
+    var npmAdded = 0        // 正式安装已收到的 add 行计数
+
     /**
      * npm 安装 DSH 内核到指定 prefix，进度为真实包计数：
      * 先 --dry-run 预解析拿总包数 N（元数据进 npm 缓存，正式安装复用，不下包），
      * 正式安装解析逐包 "add" 行上报 已装/N；没有新行的间隙进度就停在那里，不放假进度。
-     * 退出码非 0 抛异常，日志落 tmp/npm-install.{log,err}。
+     * 全程输出落盘（dry-run→npm-dryrun.{log,err}，正式安装→npm-install.{log,err}），
+     * dry-run 期间每 5s 落一行心跳时间戳（npm 解析期 stdout 沉默，心跳证明进程还活着）。
+     * 退出码非 0 抛异常。
      */
     private fun npmInstallKernel(
         l: Layout, prefix: File, sel: Selection,
@@ -449,49 +456,85 @@ object RuntimeInstaller {
         prefix.mkdirs()
         val logFile = File(l.tmpDir, "npm-install.log")
         val errFile = File(l.tmpDir, "npm-install.err")
+        val dryLogFile = File(l.tmpDir, "npm-dryrun.log")
+        val dryErrFile = File(l.tmpDir, "npm-dryrun.err")
         logFile.delete()
         errFile.delete()
+        dryLogFile.delete()
+        dryErrFile.delete()
         val addLine = Regex("^\\s*add\\s+\\S")
-
-        // 1) 预解析：dry-run 数 add 行得总包数 N；失败即依赖不可解析，快败
-        onStage("解析内核依赖（${RuntimeConfig.hostOf(sel.npmRegistry)}）")
-        val dryProc = ProcessBuilder(npmBaseArgs(l, sel) + listOf(
-            "install", "--prefix", prefix.absolutePath, "--dry-run", sel.dshSpec,
-        )).apply { applyNpmEnv(this, l) }.start()
-        Thread { runCatching { dryProc.errorStream.copyTo(FileOutputStream(errFile, true)) } }.start()
-        var total = 0
-        dryProc.inputStream.bufferedReader().useLines { lines ->
-            lines.forEach { if (addLine.containsMatchIn(it)) total++ }
-        }
-        val dryCode = dryProc.waitFor()
-        check(dryCode == 0) {
-            "依赖解析失败 (exit $dryCode)\n----\n" +
-                runCatching { errFile.readText().trim().takeLast(600) }.getOrDefault("")
-        }
-
-        // 2) 正式安装：逐行读 stdout，add 行计数 = 真实进度；stderr 单线程排空防管道塞死
-        onStage("安装 DSH 内核（${RuntimeConfig.hostOf(sel.npmRegistry)}）")
-        val npmProc = ProcessBuilder(npmBaseArgs(l, sel) + listOf(
-            "install", "--prefix", prefix.absolutePath, sel.dshSpec,
-        )).apply { applyNpmEnv(this, l) }.start()
-        val errT = Thread { runCatching { npmProc.errorStream.copyTo(FileOutputStream(errFile, true)) } }
-        errT.start()
-        var added = 0
-        BufferedWriter(FileWriter(logFile, true)).use { log ->
-            npmProc.inputStream.bufferedReader().useLines { lines ->
-                lines.forEach { line ->
-                    log.write(line)
-                    log.newLine()
-                    if (total > 0 && addLine.containsMatchIn(line)) {
-                        added++
-                        onNpmProgress((added.toDouble() / total).coerceIn(0.0, 1.0))
+        try {
+            // 1) 预解析：dry-run 数 add 行得总包数 N；失败即依赖不可解析，快败
+            npmPhase = "dry-run"
+            onStage("解析内核依赖（${RuntimeConfig.hostOf(sel.npmRegistry)}）")
+            val dryProc = ProcessBuilder(npmBaseArgs(l, sel) + listOf(
+                "install", "--prefix", prefix.absolutePath, "--dry-run", sel.dshSpec,
+            )).apply { applyNpmEnv(this, l) }.start()
+            Thread { runCatching { dryProc.errorStream.copyTo(FileOutputStream(dryErrFile, true)) } }.start()
+            val dryT0 = System.currentTimeMillis()
+            val hb = Thread {
+                while (dryProc.isAlive) {
+                    runCatching {
+                        FileWriter(dryLogFile, true).use {
+                            it.write("[心跳] dry-run 已运行 ${(System.currentTimeMillis() - dryT0) / 1000}s\n")
+                        }
+                    }
+                    try { Thread.sleep(5000) } catch (_: InterruptedException) { return@Thread }
+                }
+            }
+            hb.start()
+            var total = 0
+            BufferedWriter(FileWriter(dryLogFile, true)).use { log ->
+                dryProc.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach {
+                        log.write(it)
+                        log.newLine()
+                        if (addLine.containsMatchIn(it)) total++
                     }
                 }
             }
+            val dryCode = dryProc.waitFor()
+            hb.interrupt()
+            hb.join(2000)
+            npmTotal = total
+            FileWriter(dryLogFile, true).use { it.write("[dry-run 退出码 $dryCode] 总包数 $total\n") }
+            check(dryCode == 0) {
+                "依赖解析失败 (exit $dryCode)\n----\n" +
+                    runCatching { dryErrFile.readText().trim().takeLast(600) }.getOrDefault("")
+            }
+
+            // 2) 正式安装：逐行读 stdout，add 行计数 = 真实进度；stderr 单线程排空防管道塞死
+            npmPhase = "install"
+            npmAdded = 0
+            onStage("安装 DSH 内核（${RuntimeConfig.hostOf(sel.npmRegistry)}）")
+            val npmProc = ProcessBuilder(npmBaseArgs(l, sel) + listOf(
+                "install", "--prefix", prefix.absolutePath, sel.dshSpec,
+            )).apply { applyNpmEnv(this, l) }.start()
+            val errT = Thread { runCatching { npmProc.errorStream.copyTo(FileOutputStream(errFile, true)) } }
+            errT.start()
+            var added = 0
+            BufferedWriter(FileWriter(logFile, true)).use { log ->
+                log.write("[预解析总包数 $total]")
+                log.newLine()
+                npmProc.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        log.write(line)
+                        log.newLine()
+                        if (total > 0 && addLine.containsMatchIn(line)) {
+                            added++
+                            npmAdded = added
+                            onNpmProgress((added.toDouble() / total).coerceIn(0.0, 1.0))
+                        }
+                    }
+                }
+            }
+            val code = npmProc.waitFor()
+            errT.join()
+            FileWriter(logFile, true).use { it.write("[install 退出码 $code] add 行计数 $added\n") }
+            check(code == 0) { npmFailureMessage(l, code) }
+        } finally {
+            npmPhase = "idle"
         }
-        val code = npmProc.waitFor()
-        errT.join()
-        check(code == 0) { npmFailureMessage(l, code) }
     }
 
     fun install(
