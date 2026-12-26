@@ -384,7 +384,13 @@ class MainActivity : ComponentActivity() {
             dshSpec = "@deepseek-ai/dsh@${d.version}",
             bundleSources = RuntimeConfig.ordered(cfg.bundleUrls(n.bundleTag), probeLatency, chosenSourceHost("bundle_source")),
             npmRegistry = registries.first(),
-            lockSources = cfg.lockUrls(d.version),
+            // 锁文件源按主机实测延迟排序（复用 bundle/配置源的测速结果），不通的主机排最后
+            lockSources = run {
+                val hostMs = probeLatency.entries
+                    .groupBy { RuntimeConfig.hostOf(it.key) }
+                    .mapValues { (_, v) -> v.minOf { it.value ?: Long.MAX_VALUE } }
+                cfg.lockUrls(d.version).sortedBy { hostMs[RuntimeConfig.hostOf(it)] ?: Long.MAX_VALUE }
+            },
         )
     }
 
