@@ -83,7 +83,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.RadioButton
@@ -154,11 +153,11 @@ class MainActivity : ComponentActivity() {
     // 「下载源与版本」页选中的版本（内存态，选中即刷新；持久值在 SharedPreferences，启动时读入）
     private var pickedNode by mutableStateOf<String?>(null)
     private var pickedDsh by mutableStateOf<String?>(null)
-    // 「下载源与版本」页就地下载：正在下载的组件（node/dsh）、进度、阶段与结果状态
-    private var dlBusy by mutableStateOf<String?>(null)
-    private var dlProgress by mutableStateOf<Float?>(null)
-    private var dlStage by mutableStateOf("")
+    // 「下载源与版本」页就地下载：结果状态（成功/失败文案，回到该页可见）。
+    // 下载过程本身跳回首页用状态圆环展示（复用 Installing 态的 progress/stage）
     private var dlStatus by mutableStateOf<String?>(null)
+    // 自增即请求跳回首页：下载页点「下载」后到主页看圆环进度
+    private var jumpToHome by mutableIntStateOf(0)
     // 下载完成后自增，触发设置页重读本地运行时版本
     private var verTick by mutableIntStateOf(0)
     // 主题：light=白色，dark=黑色，system=跟随系统深夜模式
@@ -417,23 +416,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 「下载源与版本」页的就地下载：只换用户选中的组件，失败不动现有运行时。 */
+    /**
+     * 「下载源与版本」页的就地下载：点「下载」后切 Installing 态并跳回首页，用状态圆环展示进度；
+     * 只换用户选中的组件，失败不动现有运行时。
+     */
     private fun downloadFromSettings(which: String) {
-        dlStage = "准备中"
-        dlProgress = null
-        dlStatus = null
+        uiState = UiState.Installing
+        progress = 0f
+        stage = "准备中"
+        lastError = null
+        jumpToHome++
         lifecycleScope.launch(Dispatchers.IO) {
             val sel = currentSelection()
             val r = when (which) {
                 "node" -> RuntimeInstaller.downloadNodeBundle(layout, sel,
-                    { f -> dlProgress = f.toFloat() }, { s -> dlStage = s })
+                    { f -> progress = f.toFloat() }, { s -> stage = s })
                 else -> RuntimeInstaller.installKernelOnly(layout, sel,
-                    { f -> dlProgress = f.toFloat() }, { s -> dlStage = s })
+                    { f -> progress = f.toFloat() }, { s -> stage = s })
             }
             withContext(Dispatchers.Main) {
-                dlBusy = null
-                dlProgress = null
-                dlStage = ""
+                uiState = UiState.IdleReady
                 dlStatus = if (r.isSuccess) {
                     verTick++
                     when (which) {
@@ -441,6 +443,8 @@ class MainActivity : ComponentActivity() {
                         else -> "DSH 内核已更新到 ${sel.dshSpec.substringAfterLast('@')}"
                     }
                 } else {
+                    lastError = r.exceptionOrNull()?.message ?: "更新失败"
+                    showErrDialog = true
                     "更新失败：${r.exceptionOrNull()?.message ?: "未知错误"}（原运行时未动）"
                 }
             }
@@ -724,6 +728,11 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // 下载页点「下载」后跳回首页：圆环以 Installing 态展示下载进度
+        LaunchedEffect(jumpToHome) {
+            if (jumpToHome > 0) page = 0
+        }
+
         // 底栏收起状态（提前到这里声明：网页层要用它决定底部留白）
         var barShrunk by remember { mutableStateOf(false) }
         var barHidden by remember { mutableStateOf(false) }
@@ -734,7 +743,7 @@ class MainActivity : ComponentActivity() {
             Box(Modifier.fillMaxSize().graphicsLayer { translationX = pageX[1].value }) { WebScreen(engineUrl!!) }
         }
         // 设置页：整页常驻不重建，子页位置原样保留（与首页、DSH 页行为一致）
-        Box(Modifier.fillMaxSize().graphicsLayer { translationX = pageX[2].value }) { SettingsPage(dark) }
+        Box(Modifier.fillMaxSize().graphicsLayer { translationX = pageX[2].value }) { SettingsPage(dark, jumpToHome) }
         // 首页
         Box(Modifier.fillMaxSize().graphicsLayer { translationX = pageX[0].value }) {
         Column(
@@ -1000,7 +1009,7 @@ class MainActivity : ComponentActivity() {
     // ===== 设置页：极简黑白分组骨架，功能只放当前真实可用的 =====
 
     @Composable
-    private fun SettingsPage(dark: Boolean) {
+    private fun SettingsPage(dark: Boolean, closeTick: Int) {
         val ctx = LocalContext.current
         val bg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
         val fg = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
@@ -1014,6 +1023,13 @@ class MainActivity : ComponentActivity() {
         // 二级页面：null = 设置首页（各入口），否则为当前分类名；sectionBack = 返回键要回到的上一层
         var section by remember { mutableStateOf<String?>(null) }
         var sectionBack by remember { mutableStateOf<String?>(null) }
+        // closeTick 变化 = 外部请求收起子页（下载页点「下载」后跳回首页，设置页退回根页等用户回来）
+        LaunchedEffect(closeTick) {
+            if (closeTick > 0) {
+                section = null
+                sectionBack = null
+            }
+        }
         fun openSection(name: String, back: String? = null) {
             sectionBack = back
             section = name
@@ -1188,9 +1204,13 @@ class MainActivity : ComponentActivity() {
                         LaunchedEffect(Unit) { if (!configChecking) refreshConfig() }
                         val installedNode = if (rtReady) rtVersions?.node else null
                         val installedDsh = if (rtReady) rtVersions?.dsh else null
-                        // 引擎运行中禁止就地下载：换 node 是动引擎脚下的地板，必须先停
-                        val engineBusy = uiState == UiState.Starting || uiState == UiState.Running
-                        val engineBlocked = if (engineBusy) "引擎运行中，停止后可下载" else null
+                        // 引擎运行中或下载进行中禁止就地下载：换 node 是动引擎脚下的地板，必须先停
+                        val engineBlocked = when (uiState) {
+                            UiState.Starting, UiState.Running -> "引擎运行中，停止后可下载"
+                            UiState.Installing -> "下载进行中"
+                            else -> null
+                        }
+                        val dlBlocked = engineBlocked != null
                         Text(
                             "选择从哪里下载、要哪一版运行环境。所选版本与已安装不同时，可在卡片里直接下载。",
                             color = sub, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(),
@@ -1202,14 +1222,8 @@ class MainActivity : ComponentActivity() {
                             version = nSel.version, versions = cfg.node.map { it.version },
                             sources = bundleUrls, prefKey = "bundle_source",
                             installed = installedNode, blocked = engineBlocked,
-                            busy = dlBusy == "node", progress = dlProgress, stage = dlStage,
                             onPickVersion = { v -> pickNode(v) },
-                            onDownload = {
-                                if (dlBusy == null) {
-                                    dlBusy = "node"
-                                    downloadFromSettings("node")
-                                }
-                            },
+                            onDownload = if (dlBlocked) null else ({ downloadFromSettings("node") }),
                         )
                         Spacer(Modifier.height(12.dp))
                         DownloadCard(
@@ -1218,7 +1232,6 @@ class MainActivity : ComponentActivity() {
                             version = dSel.version, versions = cfg.dsh.map { it.version },
                             sources = npmUrls, prefKey = "npm_source",
                             installed = installedDsh, blocked = engineBlocked,
-                            busy = dlBusy == "dsh", progress = dlProgress, stage = dlStage,
                             onPickVersion = { v ->
                                 // 降级防护：选了比已安装更旧的版本，先确认并卸载运行时，卸载后回首页重装
                                 if (installedDsh != null && RuntimeInstaller.compareVersions(installedDsh, v) > 0) {
@@ -1228,18 +1241,17 @@ class MainActivity : ComponentActivity() {
                                     pickDsh(v)
                                 }
                             },
-                            onDownload = {
-                                if (dlBusy == null && installedDsh != null &&
+                            onDownload = if (dlBlocked) null else ({
+                                if (installedDsh != null &&
                                     RuntimeInstaller.compareVersions(installedDsh, dSel.version) > 0
                                 ) {
                                     // 点下载时选的仍是比已装更旧的版本：走降级防护
                                     pendingDowngrade = dSel.version
                                     showDowngradeDialog = true
-                                } else if (dlBusy == null) {
-                                    dlBusy = "dsh"
+                                } else {
                                     downloadFromSettings("dsh")
                                 }
-                            },
+                            }),
                         )
                         Spacer(Modifier.height(12.dp))
                         Text(configOrigin, color = sub, fontSize = 12.sp, modifier = Modifier.fillMaxWidth())
@@ -1439,7 +1451,6 @@ class MainActivity : ComponentActivity() {
         version: String, versions: List<String>,
         sources: List<String>, prefKey: String,
         installed: String?, blocked: String?,
-        busy: Boolean, progress: Float?, stage: String,
         onPickVersion: (String) -> Unit,
         onDownload: (() -> Unit)?,
     ) {
@@ -1493,35 +1504,18 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            // 就地下载区：所选版本与已安装不同（或下载进行中）时出现
-            if (busy || (installed != null && installed != version)) {
+            // 就地下载区：所选版本与已安装不同时出现；点击后跳回首页看圆环进度
+            if (installed != null && installed != version) {
                 Spacer(Modifier.height(10.dp))
-                when {
-                    busy -> {
-                        val p = progress
-                        Column {
-                            if (p != null) {
-                                LinearProgressIndicator(
-                                    progress = { p }, modifier = Modifier.fillMaxWidth(),
-                                    color = Color(0xFF34C759), trackColor = line,
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = Color(0xFF34C759), trackColor = line,
-                                )
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text(if (stage.isNotEmpty()) stage else "下载中…", color = sub, fontSize = 12.sp)
-                        }
-                    }
-                    onDownload != null -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (onDownload != null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("本地 $installed", color = sub, fontSize = 12.sp, modifier = Modifier.weight(1f))
                         TextButton(onClick = onDownload, colors = ButtonDefaults.textButtonColors(contentColor = fg)) {
                             Text("下载 $version", color = fg, fontSize = 13.sp)
                         }
                     }
-                    blocked != null -> Text("本地 $installed · $blocked", color = sub, fontSize = 12.sp)
+                } else {
+                    Text("本地 $installed · ${blocked ?: "暂不可下载"}", color = sub, fontSize = 12.sp)
                 }
             }
         }
