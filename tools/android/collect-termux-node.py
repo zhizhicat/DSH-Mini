@@ -44,6 +44,14 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 def die(msg):
     sys.exit(f"collect-termux-node: {msg}")
 
+def safe_name(name: str) -> bool:
+    """压缩包条目名能否安全落盘：相对路径、不含反斜杠/空字节、每一段都不是空串或 . 或 .."""
+    if not name or len(name) > 4096 or "\\" in name or "\x00" in name or name.startswith("/"):
+        return False
+    clean = name.removesuffix("/")
+    return bool(clean) and all(p not in ("", ".", "..") for p in clean.split("/"))
+
+
 
 def fetch(path, cache):
     """按 REPOS 顺序下载相对路径，返回字节。"""
@@ -144,9 +152,14 @@ def main():
             for m in old.getmembers():
                 if not m.isfile():
                     continue
+                # 与 APK 侧的解压检查同规则（PROJECT-RULES 第 7 节）：相对路径、无 ..、无反斜杠、无空段，且必须落在 stage 内
+                if not safe_name(m.name):
+                    die(f"old bundle has unsafe path: {m.name!r}")
                 if m.name.startswith(("node/lib/node_modules/", "native/")) or m.name == "node/bin/corepack":
                     f = old.extractfile(m)
-                    dst = stage / m.name
+                    dst = (stage / m.name).resolve()
+                    if not dst.is_relative_to(stage.resolve()):
+                        die(f"old bundle entry escapes stage: {m.name!r}")
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     dst.write_bytes(f.read())
                     dst.chmod(0o755 if m.name == "node/bin/corepack" else 0o644)

@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""把运行时包、锁文件包的 SHA-256 与长度写进 config.json；并做发布前的一致性检查（PROJECT-RULES 第 5、7、8 节）。
+
+用法（在仓库根目录执行）：
+    python3 tools/release/hashes.py --bundle 文件 runtime-bundle-node-24.24.0-aarch64.tar.gz
+    python3 tools/release/hashes.py --locks 文件 dsh-locks.tar.gz --locks-tag 0.0.1-v110
+    python3 tools/release/hashes.py --check [--assets 目录]
+
+  --bundle     按文件名里的 node 版本找到 node 列表里的那一项，写入 sha256 与 size
+  --locks      写入打包锁文件的地址模板、所在 Release 标签、sha256 与 size
+  --check      核对配置里的每条版本号、哈希格式；--assets 指向本地发布文件目录时，再逐个比对实际文件；
+               同时确认每个 DSH 版本在 locks/ 下都有锁文件。任何一项不对就以非 0 退出，不允许发布
+哈希不手填，只由这个脚本算。写完记得重新签名：python3 tools/release/sign_config.py
+"""
+import argparse
+import hashlib
+import json
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+CONFIG = ROOT / "config.json"
+VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?")
+TAG_RE = re.compile(r"[0-9A-Za-z._-]+")
+SHA_RE = re.compile(r"[0-9a-f]{64}")
+BUNDLE_RE = re.compile(r"runtime-bundle-node-([0-9.]+)-aarch64\.tar\.gz")
+RELEASE_URL = "https://github.com/zhizhicat/DSH-Mini/releases/download"
+MIRRORS = ["https://gh-proxy.com/", "https://ghproxy.net/"]
+
+
+def sha256(p: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def urls(template: str) -> list[str]:
+    return [f"{RELEASE_URL}/{{tag}}/{template}"] + [m + RELEASE_URL + "/{tag}/" + template for m in MIRRORS]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--bundle", type=pathlib.Path)
+    ap.add_argument("--locks", type=pathlib.Path)
+    ap.add_argument("--locks-tag")
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--assets", type=pathlib.Path)
+    a = ap.parse_args()
+    cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
+    problems: list[str] = []
+
+    if a.bundle:
+        m = BUNDLE_RE.fullmatch(a.bundle.name)
+        if not m:
+            sys.exit(f"运行时包文件名不合规：{a.bundle.name}")
+        entry = next((e for e in cfg["node"] if e["version"] == m.group(1)), None)
+        if entry is None:
+            sys.exit(f"config.json 的 node 列表里没有 {m.group(1)}")
+        entry["sha256"], entry["size"] = sha256(a.bundle), a.bundle.stat().st_size
+        print(f"已写入 node {entry['version']}  {entry['sha256']}  {entry['size']} 字节")
+
+    if a.locks:
+        if not a.locks_tag or not TAG_RE.fullmatch(a.locks_tag):
+            sys.exit("--locks 必须同时给出合规的 --locks-tag")
+        cfg["sources"]["locks"] = urls(a.locks.name)
+        cfg["locks"] = {"tag": a.locks_tag, "sha256": sha256(a.locks), "size": a.locks.stat().st_size}
+        print(f"已写入 locks  {cfg['locks']}")
+
+    if not a.check:
+        CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print("config.json 已更新。下一步：python3 tools/release/sign_config.py")
+        return 0
+
+    # ---- 一致性检查 ----
+    for e in cfg["node"]:
+        if not VERSION_RE.fullmatch(e["version"]):
+            problems.append(f"node 版本号不合规：{e['version']}")
+        if not TAG_RE.fullmatch(e["bundleTag"]):
+            problems.append(f"bundleTag 不合规：{e['bundleTag']}")
+        if not SHA_RE.fullmatch(str(e.get("sha256", ""))) or not isinstance(e.get("size"), int) or e["size"] <= 0:
+            problems.append(f"node {e['version']} 缺少合规的 sha256/size")
+    lock_names = {p.name for p in (ROOT / "locks").glob("*.json")}
+    for e in cfg["dsh"]:
+        if not VERSION_RE.fullmatch(e["version"]):
+            problems.append(f"dsh 版本号不合规：{e['version']}")
+        if f"dsh-{e['version']}.package-lock.json" not in lock_names:
+            problems.append(f"dsh {e['version']} 在 locks/ 下没有锁文件")
+    for k in ("node", "dsh"):
+        if not VERSION_RE.fullmatch(cfg["default"][k]):
+            problems.append(f"default.{k} 版本号不合规：{cfg['default'][k]}")
+    if cfg["default"]["node"] not in {e["version"] for e in cfg["node"]} or cfg["default"]["dsh"] not in {e["version"] for e in cfg["dsh"]}:
+        problems.append("default 里的版本不在清单中")
+    if not TAG_RE.fullmatch(cfg["configRelease"]):
+        problems.append("configRelease 不合规")
+    locks = cfg.get("locks")
+    if not locks or not SHA_RE.fullmatch(str(locks.get("sha256", ""))) or not isinstance(locks.get("size"), int):
+        problems.append("缺少打包锁文件的 sha256/size")
+    elif not cfg["sources"].get("locks"):
+        problems.append("缺少打包锁文件的地址模板")
+    elif a.assets:
+        p = a.assets / "dsh-locks.tar.gz"
+        if not p.is_file():
+            problems.append(f"本地找不到 {p}")
+        elif sha256(p) != locks["sha256"] or p.stat().st_size != locks["size"]:
+            problems.append("dsh-locks.tar.gz 与配置里写的不一致")
+    if a.assets:
+        for e in cfg["node"]:
+            p = a.assets / f"runtime-bundle-node-{e['version']}-aarch64.tar.gz"
+            if p.is_file() and (sha256(p) != e["sha256"] or p.stat().st_size != e["size"]):
+                problems.append(f"运行时包 {p.name} 与配置里写的不一致")
+
+    builtin = ROOT / "app/src/main/assets/runtime-default-config.json"
+    if builtin.is_file():
+        b = json.loads(builtin.read_text(encoding="utf-8"))
+        if a.check and not (a.bundle or a.locks) and b != cfg:
+            problems.append("内置配置 runtime-default-config.json 与 config.json 不一致（先运行 sign_config.py 同步）")
+
+    if problems:
+        print("一致性检查未通过：")
+        for s in problems:
+            print("  -", s)
+        return 1
+    print("一致性检查通过")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

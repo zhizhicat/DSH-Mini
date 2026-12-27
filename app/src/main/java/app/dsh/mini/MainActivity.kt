@@ -143,6 +143,8 @@ class MainActivity : ComponentActivity() {
     private var engineUrl by mutableStateOf<String?>(null)
     private var lastError by mutableStateOf<String?>(null)
     private var showErrDialog by mutableStateOf(false)
+    /** 冷启动时发现运行时包需要更新：先弹窗，用户确认后才下载（v110 起）。null = 没有待确认的更新 */
+    private var pendingBundleUpgrade by mutableStateOf<RuntimeInstaller.Selection?>(null)
     // 设置项：启动成功后自动进入 DSH 界面（默认开）
     private var autoEnter by mutableStateOf(true)
     // 远程配置（版本清单与下载源）：启动先用缓存/内置，后台三路竞速拉新；origin 记录当前清单的来路（页面底部展示）
@@ -305,8 +307,9 @@ class MainActivity : ComponentActivity() {
         pickedNode = settingsPrefs.getString("node_version", null)
         pickedDsh = settingsPrefs.getString("dsh_version", null)
         refreshConfig()
-        // 已安装设备的运行时包升级（如自编 node → Termux node）：只换包，内核与数据不动
-        if (RuntimeInstaller.needsBundleUpgrade(layout, currentSelection().bundleTag)) upgradeRuntime()
+        // 已安装设备的运行时包升级（如自编 node → Termux node）：只换包，内核与数据不动。
+        // v110 起不再自动开始：先弹窗说明原因和大小，用户确认才下载
+        if (RuntimeInstaller.needsBundleUpgrade(layout, currentSelection().bundleTag)) pendingBundleUpgrade = currentSelection()
         autoEnter = getSharedPreferences("dsh_settings", MODE_PRIVATE).getBoolean("auto_enter_dsh", true)
         themeMode = getSharedPreferences("dsh_settings", MODE_PRIVATE).getString("theme_mode", "system") ?: "system"
         setContent { Home() }
@@ -388,12 +391,16 @@ class MainActivity : ComponentActivity() {
             dshSpec = "@deepseek-ai/dsh@${d.version}",
             bundleSources = RuntimeConfig.ordered(cfg.bundleUrls(n.bundleTag), probeLatency, chosenSourceHost("bundle_source")),
             npmRegistry = registries.first(),
-            // 锁文件源按主机实测延迟排序（复用 bundle/配置源的测速结果），不通的主机排最后
-            lockSources = run {
+            // 运行时包的长度与哈希来自已签名的版本清单，下载后核对
+            bundleSha256 = n.sha256,
+            bundleSize = n.size,
+            dshVersion = d.version,
+            // 锁文件包的源按主机实测延迟排序（复用 bundle/配置源的测速结果），不通的主机排最后
+            locks = cfg.locks?.let { locks ->
                 val hostMs = probeLatency.entries
                     .groupBy { RuntimeConfig.hostOf(it.key) }
                     .mapValues { (_, v) -> v.minOf { it.value ?: Long.MAX_VALUE } }
-                cfg.lockUrls(d.version).sortedBy { hostMs[RuntimeConfig.hostOf(it)] ?: Long.MAX_VALUE }
+                locks.copy(urls = locks.urls.sortedBy { hostMs[RuntimeConfig.hostOf(it)] ?: Long.MAX_VALUE })
             },
         )
     }
@@ -885,6 +892,28 @@ class MainActivity : ComponentActivity() {
             ) {
                 Text(primary.first, fontSize = 15.sp)
             }
+        }
+        pendingBundleUpgrade?.let { sel ->
+            AlertDialog(
+                containerColor = bg,
+                titleContentColor = fg,
+                textContentColor = fg,
+                onDismissRequest = { pendingBundleUpgrade = null },
+                title = { Text("运行时需要更新") },
+                text = {
+                    Text(
+                        "版本清单里的 Node 运行时（${sel.nodeVersion}）和手机上已安装的不是同一份。\n\n" +
+                            "更新只替换 Node 和原生模块，下载约 ${sel.bundleSize / 1024 / 1024} MB；" +
+                            "DSH 内核、账号和工作区文件都不会动。下载完成后会先核对文件，核对通过才安装。\n\n现在更新吗？"
+                    )
+                },
+                confirmButton = {
+                    Row {
+                        TextButton(onClick = { pendingBundleUpgrade = null }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("稍后") }
+                        TextButton(onClick = { pendingBundleUpgrade = null; upgradeRuntime() }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("更新") }
+                    }
+                },
+            )
         }
         if (showErrDialog && lastError != null) {
             AlertDialog(

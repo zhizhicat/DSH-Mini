@@ -10,6 +10,7 @@ import java.io.FileWriter
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -37,8 +38,10 @@ object RuntimeInstaller {
 
     /**
      * 一次安装所用的选择（来自「下载源与版本」页）：
-     * bundleTag 决定下载哪个运行时包；dshSpec 是 npm 安装用的 "包名@版本"；
+     * bundleTag 决定下载哪个运行时包；dshSpec 是 npm 安装用的 "包名@版本"；dshVersion 是其中的版本号（装完核对用）；
      * bundleSources 是按优先级排好的源顺序（失败依次回退）；npmRegistry 是内核安装用的 npm 源。
+     * bundleSha256 / bundleSize（v110 起）：来自已签名配置，运行时包下载后必须核对，缺了就拒绝下载。
+     * locks（v110 起）：打包的锁文件，下载后核对；null = 现场解析依赖（慢路）。
      */
     data class Selection(
         val bundleTag: String,
@@ -46,15 +49,27 @@ object RuntimeInstaller {
         val dshSpec: String,
         val bundleSources: List<String>,
         val npmRegistry: String,
-        /** 内核依赖锁文件地址（按版本）；空 = 无锁文件，安装时现场解析（慢路） */
-        val lockSources: List<String> = emptyList(),
+        val bundleSha256: String = "",
+        val bundleSize: Long = 0,
+        val dshVersion: String = dshSpec.substringAfterLast('@'),
+        val locks: RuntimeConfig.Locks? = null,
     )
 
-    /** 配置不可用时的内置默认选择 */
+    /** 配置不可用时的内置默认选择（没有校验信息，v110 起安装会被拒绝并提示刷新版本清单） */
     fun defaultSelection(): Selection = Selection(
         BUNDLE_TAG, DEFAULT_NODE, DSH_KERNEL_VERSION,
         BUNDLE_SOURCES.map { it.replace("{tag}", BUNDLE_TAG).replace("{node}", DEFAULT_NODE) }, NPM_REGISTRY,
     )
+
+    /** DSH 内核的 npm 包名（安装后核对） */
+    private const val KERNEL_PACKAGE = "@deepseek-ai/dsh"
+
+    /** 解压上限（v110 起）：防止压缩包炸弹塞满存储 */
+    private const val MAX_TAR_ENTRIES = 50_000
+    private const val MAX_TAR_FILE_BYTES = 200L * 1024 * 1024
+    private const val MAX_TAR_TOTAL_BYTES = 1024L * 1024 * 1024
+    /** 单份锁文件的上限 */
+    private const val MAX_LOCK_BYTES = 5 * 1024 * 1024
 
     /**
      * 目录结构（v69 起；v68 及之前全部混在 files/dsh/ 一层下）：
@@ -188,14 +203,16 @@ object RuntimeInstaller {
     /**
      * 可续传下载：已有 .part 就带 Range 头从断点续传；源不认 Range（回 200）则清掉重来。
      * 首次连接把标签与总长度记到 runtime-bundle.part.json；下完校验长度。
+     * [expected]：配置里写明的文件长度（>0 时服务器声明的总长必须与它一致，多一个字节都中止）；0 时只受硬上限约束。
      * 返回是否用到了续传段（调用方据此在解压失败时判断坏段）。
      */
     private fun downloadResumable(
-        l: Layout, tag: String, url: String, part: File, meta: JSONObject?, onFraction: (Double) -> Unit,
+        l: Layout, tag: String, url: String, part: File, meta: JSONObject?, expected: Long, onFraction: (Double) -> Unit,
     ): Boolean {
+        val cap = if (expected > 0) expected else RuntimeConfig.MAX_DOWNLOAD_BYTES
         val have = if (meta != null && part.isFile) part.length() else 0L
         val recorded = meta?.getLong("length") ?: -1L
-        if (have > 0 && have >= recorded) return true  // 记录显示已完整，直接交给解压校验
+        if (have > 0 && have >= recorded) return true  // 记录显示已完整，直接交给校验
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15000
         conn.readTimeout = 30000
@@ -205,7 +222,7 @@ object RuntimeInstaller {
         if (have > 0 && conn.responseCode != 206) {
             conn.disconnect()
             part.delete()
-            return downloadResumable(l, tag, url, part, null, onFraction)
+            return downloadResumable(l, tag, url, part, null, expected, onFraction)
         }
         check(conn.responseCode in 200..299) { "download failed: HTTP ${conn.responseCode}" }
         // Content-Range: bytes 1000-9999/10000 → 取总长；续传时缺这个头就不能用（206 的 Content-Length 只是剩余长度）
@@ -214,6 +231,8 @@ object RuntimeInstaller {
                 ?: error("download resume: no Content-Range")
         } else conn.contentLengthLong
         check(total > 0) { "download failed: no length" }
+        check(expected <= 0 || total == expected) { "download size mismatch: $total，清单写的是 $expected" }
+        check(total <= cap) { "download too large: $total" }
         File(l.tmpDir, "runtime-bundle.part.json").writeText(
             JSONObject().put("tag", tag).put("length", total).put("url", url).toString()
         )
@@ -226,6 +245,7 @@ object RuntimeInstaller {
                     if (n < 0) break
                     out.write(buf, 0, n)
                     read += n
+                    check(have + read <= total) { "download exceeds declared length" }
                     onFraction(((have + read).toDouble() / total).coerceIn(0.0, 1.0))
                 }
             }
@@ -250,6 +270,10 @@ object RuntimeInstaller {
         onStage: (String) -> Unit,
     ) {
         l.tmpDir.mkdirs()
+        // v110 起：没有配置里的校验信息就不下载（兜底选择只在没有配置时出现）
+        check(sel.bundleSha256.length == 64 && sel.bundleSize > 0) {
+            "版本清单里没有运行时包的校验信息，已拒绝下载。请刷新版本清单；仍不行请更新 App"
+        }
         val stageDir = File(l.tmpDir, "bundle-staging")
         val bundleTar = File(l.tmpDir, "runtime-bundle.tar.gz")
         val part = File(l.tmpDir, "runtime-bundle.tar.gz.part")
@@ -269,12 +293,17 @@ object RuntimeInstaller {
                         val m = partMeta(l, sel.bundleTag)
                         val have = if (m != null && part.isFile) part.length() else 0L
                         onStage(if (have > 0) "继续下载运行时（${hostOf(src)}，已有 $have 字节）" else "下载运行时（${hostOf(src)}）")
-                        resumed = downloadResumable(l, sel.bundleTag, src, part, m, onDownloadProgress)
+                        resumed = downloadResumable(l, sel.bundleTag, src, part, m, sel.bundleSize, onDownloadProgress)
+                        // 下载后、解压前核对内容：长度与 SHA-256 都要与已签名配置里写的一致，否则丢弃并换下一个源
+                        onStage("核对运行时包")
+                        verifyDownload(part, sel.bundleSize, sel.bundleSha256, "运行时包")
                         ok = true
                         break
                     } catch (e: Exception) {
                         lastErr = e
                         // 保留 .part 供下次续传；源不认 Range 的情况已在 downloadResumable 里清掉
+                        // 但校验不通过的文件不能留：删掉，换下一个源从头下
+                        if (e is VerifyException) { part.delete(); partJson.delete() }
                     }
                 }
                 if (!ok) throw (lastErr ?: IllegalStateException("all download sources failed"))
@@ -570,24 +599,30 @@ object RuntimeInstaller {
         dryErrFile.delete()
         val addLine = Regex("^\\s*add\\s+\\S")
         try {
+            // 安装命令只接受「包名@合法版本号」：版本号格式在入口处再挡一次（配置解析时已校验，这里是第二层）
+            check(sel.dshVersion.matches(RuntimeConfig.VERSION_RE) && sel.dshSpec == "$KERNEL_PACKAGE@${sel.dshVersion}") {
+                "DSH 版本号不合法：${sel.dshSpec}"
+            }
             // 0) 依赖锁文件：锁里有整棵依赖树，npm 不必再逐包拉元数据（手机上几分钟 → 秒级）。
-            //    多源依次尝试；都拿不到就不写锁，走现场解析的慢路，不影响可用性
-            var lockNote = "无锁文件地址，现场解析依赖"
-            if (sel.lockSources.isNotEmpty()) {
+            //    v110 起：锁文件打成一个包随 Release 发布，下载后核对 SHA-256，再按所选版本取出一份。
+            //    包拿不到或核对不通过，就不写锁，走现场解析的慢路（不使用任何未经核对的锁），不影响可用性
+            var lockNote = "版本清单里没有锁文件包，现场解析依赖"
+            sel.locks?.let { locks ->
                 onStage("下载依赖锁文件")
-                val lockTmp = File(l.tmpDir, "package-lock.download")
-                for (url in sel.lockSources) {
-                    val ok = runCatching {
-                        download(url, lockTmp) {}
-                        val text = lockTmp.readText(Charsets.UTF_8)
-                        // 只认带 packages 表的合法锁文件；坏文件交给 npm 只会报错，不如不写
-                        check(text.contains("\"packages\""))
-                        File(prefix, "package-lock.json").writeText(text)
-                        true
-                    }.getOrDefault(false)
-                    if (ok) { lockNote = "已使用锁文件（${RuntimeConfig.hostOf(url)}）"; break }
+                val archive = verifiedLockArchive(l, locks)
+                val entryName = locks.entryName(sel.dshVersion)
+                val text = archive?.let { runCatching { extractLockEntry(it.first, entryName) }.getOrNull() }
+                val lockOk = text != null && runCatching {
+                    // 只认带 packages 表的合法锁文件；坏文件交给 npm 只会报错，不如不写
+                    JSONObject(text).optJSONObject("packages") != null
+                }.getOrDefault(false)
+                if (lockOk) {
+                    File(prefix, "package-lock.json").writeText(text)
+                    lockNote = "已使用锁文件（${archive!!.second}，已核对 SHA-256）"
+                } else {
+                    File(prefix, "package-lock.json").delete()
+                    lockNote = "锁文件包不可用或校验不通过（$entryName），现场解析依赖"
                 }
-                lockTmp.delete()
             }
             FileWriter(dryLogFile, true).use { it.write("[锁文件] $lockNote\n") }
 
@@ -691,6 +726,10 @@ object RuntimeInstaller {
             FileWriter(logFile, true).use { it.write("[install 退出码 $code] 下载 ${fetched.get()} add 行 ${added.get()}\n") }
             check(code == 0) { npmFailureMessage(l, code) }
 
+            // 装完核对（v110 起）：实际装进去的包名和版本必须与所选一致，对不上按安装失败处理
+            onStage("核对内核版本")
+            verifyInstalledKernel(prefix, sel.dshVersion)
+
             // 装成功即清 npm 缓存（约 200+MB 压缩包）：他定的「下载成功后自动删缓存」。
             // 锁文件另行下发，下次安装解析仍走锁、不经缓存；失败时缓存保留供续传
             onStage("清理 npm 缓存")
@@ -736,28 +775,132 @@ object RuntimeInstaller {
     private fun hostOf(url: String): String =
         runCatching { URL(url).host }.getOrDefault(url)
 
-    private fun download(url: String, target: File, onFraction: (Double) -> Unit) {
+    /** 下载内容与清单不符（长度或 SHA-256）。与网络错误区分开：这类错误之后已下载的文件必须删掉 */
+    private class VerifyException(message: String) : IllegalStateException(message)
+
+    /**
+     * 下载文件落盘后的核对（v110 起）：长度与 SHA-256 都必须与已签名配置里写的一致。
+     * [expectedSize] 为 0 时只核对哈希。不符抛 VerifyException，由调用方删文件。
+     */
+    private fun verifyDownload(f: File, expectedSize: Long, expectedSha256: String, what: String) {
+        if (expectedSize > 0 && f.length() != expectedSize) {
+            throw VerifyException("$what 长度不符：${f.length()} 字节，清单写的是 $expectedSize")
+        }
+        val actual = sha256Of(f)
+        if (!actual.equals(expectedSha256, ignoreCase = true)) {
+            throw VerifyException("$what 校验不通过：文件内容与版本清单不一致（SHA-256 ${actual.take(12)}…）")
+        }
+    }
+
+    private fun sha256Of(f: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { input ->
+            val buf = ByteArray(1 shl 16)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * 下载锁文件包并核对（v110 起）。核对通过的包缓存在 cache/locks/，文件名带哈希前缀，下次直接复用（复用前仍核对）。
+     * 失败返回 null，调用方改走现场解析，不使用任何未经核对的锁文件。
+     */
+    private fun verifiedLockArchive(l: Layout, locks: RuntimeConfig.Locks): Pair<File, String>? {
+        val cacheDir = File(l.filesDir, "cache/locks")
+        val cachedFile = File(cacheDir, "dsh-locks-${locks.sha256.take(12)}.tar.gz")
+        if (cachedFile.isFile) {
+            val ok = runCatching { verifyDownload(cachedFile, locks.size, locks.sha256, "锁文件包") }
+            if (ok.isSuccess) return cachedFile to "本地缓存"
+            cachedFile.delete()
+        }
+        val dl = File(l.tmpDir, "dsh-locks.download")
+        for (url in locks.urls) {
+            val ok = runCatching {
+                dl.delete()
+                download(url, dl, locks.size) {}
+                verifyDownload(dl, locks.size, locks.sha256, "锁文件包")
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                cacheDir.mkdirs()
+                cacheDir.listFiles()?.forEach { it.delete() }
+                check(dl.renameTo(cachedFile)) { "锁文件包缓存写入失败" }
+                return cachedFile to RuntimeConfig.hostOf(url)
+            }
+        }
+        dl.delete()
+        return null
+    }
+
+    /** 从锁文件包里取出指定版本的那一份（只读这一个条目，不落盘其他内容）；没有或超限返回 null */
+    private fun extractLockEntry(archive: File, entryName: String): String? {
+        GZIPInputStream(BufferedInputStream(archive.inputStream(), 1 shl 16)).use { gzip ->
+            TarArchiveInputStream(gzip).use { tar ->
+                var seen = 0
+                while (true) {
+                    val entry = tar.nextTarEntry ?: break
+                    check(++seen <= MAX_TAR_ENTRIES) { "锁文件包条目数超过上限" }
+                    if (entry.name != entryName) continue
+                    check(entry.isFile) { "锁文件包里的条目不是普通文件" }
+                    check(entry.size in 1..MAX_LOCK_BYTES) { "锁文件大小超出上限" }
+                    val bytes = ByteArray(entry.size.toInt())
+                    var off = 0
+                    while (off < bytes.size) {
+                        val n = tar.read(bytes, off, bytes.size - off)
+                        if (n < 0) break
+                        off += n
+                    }
+                    check(off == bytes.size) { "锁文件读取不完整" }
+                    return String(bytes, Charsets.UTF_8)
+                }
+            }
+        }
+        return null
+    }
+
+    /** 安装后核对（v110 起）：装进去的包名和版本必须与所选一致，否则按安装失败处理 */
+    private fun verifyInstalledKernel(prefix: File, version: String) {
+        val pkg = File(prefix, "node_modules/$KERNEL_PACKAGE/package.json")
+        val o = JSONObject(pkg.readText())
+        check(o.getString("name") == KERNEL_PACKAGE) { "安装到的包名不对：${o.optString("name")}" }
+        check(o.getString("version") == version) { "安装到的内核版本不对：${o.optString("version")}，应为 $version" }
+    }
+
+    /** 普通下载（不续传）。[expectedSize] > 0 时服务器声明的长度必须一致；读取过程中超过上限即中止 */
+    private fun download(url: String, target: File, expectedSize: Long, onFraction: (Double) -> Unit) {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15000
         conn.readTimeout = 30000
         conn.instanceFollowRedirects = true
-        conn.connect()
-        check(conn.responseCode in 200..299) { "download failed: HTTP ${conn.responseCode}" }
-        val total = conn.contentLengthLong.takeIf { it > 0 } ?: -1
-        conn.inputStream.use { input ->
-            FileOutputStream(target).use { out ->
-                val buf = ByteArray(65536)
-                var read = 0L
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                    read += n
-                    if (total > 0) onFraction((read.toDouble() / total).coerceIn(0.0, 1.0))
+        try {
+            conn.connect()
+            check(conn.responseCode in 200..299) { "download failed: HTTP ${conn.responseCode}" }
+            val total = conn.contentLengthLong.takeIf { it > 0 } ?: -1
+            check(expectedSize <= 0 || total == expectedSize) { "download size mismatch: $total，清单写的是 $expectedSize" }
+            val cap = if (expectedSize > 0) expectedSize else RuntimeConfig.MAX_DOWNLOAD_BYTES
+            check(total <= cap) { "download too large: $total" }
+            conn.inputStream.use { input ->
+                FileOutputStream(target).use { out ->
+                    val buf = ByteArray(65536)
+                    var read = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        read += n
+                        check(read <= cap) { "download too large: > $cap" }
+                        out.write(buf, 0, n)
+                        if (total > 0) onFraction((read.toDouble() / total).coerceIn(0.0, 1.0))
+                    }
+                    check(total <= 0 || read == total) { "download incomplete: $read/$total" }
                 }
             }
+        } finally {
+            conn.disconnect()
         }
-        conn.disconnect()
     }
 
     /**
@@ -781,6 +924,22 @@ object RuntimeInstaller {
         override fun close() = inner.close()
     }
 
+    /**
+     * 压缩包条目名是否可以安全落盘（v110 起）：相对路径、不以 / 开头、不含反斜杠和空字节、
+     * 每一段都不是空串或 . 或 ..。通过时返回去掉末尾斜杠的路径，否则返回 null。
+     */
+    private fun safeEntryPath(name: String): String? {
+        if (name.isEmpty() || name.length > 4096 || '\\' in name || '\u0000' in name || name.startsWith("/")) return null
+        val clean = name.removeSuffix("/")
+        if (clean.isEmpty()) return null
+        if (clean.split('/').any { it.isEmpty() || it == "." || it == ".." }) return null
+        return clean
+    }
+
+    /**
+     * 解压 tar.gz 到 dest（v110 起加固）：写盘之前逐条检查路径与类型，并限制条目数、单文件大小和解压总量。
+     * 任何一条不合规则整包作废（调用方清掉暂存目录，现有运行时不动）。
+     */
     private fun extractTarGz(
         tarGz: File, dest: File,
         onFraction: (Double) -> Unit = {},
@@ -788,20 +947,44 @@ object RuntimeInstaller {
     ) {
         val total = tarGz.length().coerceAtLeast(1)
         val counted = CountingInputStream(BufferedInputStream(tarGz.inputStream(), 131072))
+        val base = dest.canonicalFile
+        var count = 0
+        var writtenTotal = 0L
+        var lastFrac = -1.0
         GZIPInputStream(counted, 131072).use { gzip ->
             TarArchiveInputStream(gzip).use { tar ->
-                var count = 0
-                var lastFrac = -1.0
                 while (true) {
                     val entry = tar.nextTarEntry ?: break
-                    val outFile = File(dest, entry.name)
+                    check(++count <= MAX_TAR_ENTRIES) { "压缩包文件数超过上限（$MAX_TAR_ENTRIES）" }
+                    val rel = safeEntryPath(entry.name)
+                        ?: throw SecurityException("压缩包里有不安全的路径：${entry.name.take(80)}")
+                    // 只接受普通文件和目录；符号链接、硬链接、设备文件等一律拒绝
+                    check(entry.isFile || entry.isDirectory) { throw SecurityException("压缩包里有不支持的条目类型：$rel") }
+                    val outFile = File(base, rel)
+                    // 规范化之后再确认落在解压目录内（与上面的分段检查互为双保险）
+                    check(outFile.canonicalPath.startsWith(base.path + File.separator)) {
+                        throw SecurityException("压缩包条目越界：$rel")
+                    }
                     if (entry.isDirectory) {
                         outFile.mkdirs()
                         continue
                     }
                     outFile.parentFile?.mkdirs()
-                    FileOutputStream(outFile).use { tar.copyTo(it) }
-                    count++
+                    var written = 0L
+                    FileOutputStream(outFile).use { out ->
+                        val buf = ByteArray(65536)
+                        while (true) {
+                            val n = tar.read(buf)
+                            if (n < 0) break
+                            if (n == 0) continue
+                            written += n
+                            writtenTotal += n
+                            check(written <= MAX_TAR_FILE_BYTES && writtenTotal <= MAX_TAR_TOTAL_BYTES) {
+                                throw SecurityException("解压体积超过上限")
+                            }
+                            out.write(buf, 0, n)
+                        }
+                    }
                     // 每消费约 0.5% 的压缩字节上报一次，避免过频重组
                     val frac = counted.count.toDouble() / total
                     if (frac - lastFrac > 0.005) {

@@ -23,3 +23,5 @@ DSH-Mini-signing/
 
 # Kotlin 构建缓存
 .kotlin/
+
+__pycache__/

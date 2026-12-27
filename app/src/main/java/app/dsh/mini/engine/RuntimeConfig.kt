@@ -24,10 +24,19 @@ import java.util.Base64
  */
 object RuntimeConfig {
 
-    data class NodeEntry(val version: String, val bundleTag: String, val bundleUrls: List<String>)
+    /** sha256 / size：运行时包下载后必须核对（v110 起，配置里必填） */
+    data class NodeEntry(val version: String, val bundleTag: String, val bundleUrls: List<String>, val sha256: String, val size: Long)
     data class DshEntry(val version: String, val published: String, val node: String)
-    /** lock：内核依赖锁文件地址模板（带 {version}），旧配置没有该字段时为空 → 安装时现场解析 */
+    /** lock：单个锁文件的地址模板（带 {version}）。v109 专用；v110 起改用打包的 locks（见下），不再读这里 */
     data class Sources(val npmRegistry: List<String>, val lock: List<String> = emptyList())
+    /**
+     * 全部 DSH 版本的锁文件打成的一个压缩包（v110 起）：每个版本一个文件，按所选版本取出一份。
+     * 下载后先核对 sha256 与 size（都来自已签名的配置），对不上就不使用。
+     */
+    data class Locks(val urls: List<String>, val sha256: String, val size: Long) {
+        /** 压缩包里某个版本对应的条目名 */
+        fun entryName(version: String): String = "dsh-$version.package-lock.json"
+    }
     data class Config(
         val configVersion: Int,
         val schema: Int,
@@ -35,6 +44,8 @@ object RuntimeConfig {
         /** 指针：最新配置所在的 Release 标签；最新那份配置的指针指向它自己 */
         val configRelease: String,
         val sources: Sources,
+        /** 打包的锁文件；旧配置没有该字段时为 null → 安装时现场解析（慢路），不使用未核对的锁 */
+        val locks: Locks?,
         val defaultNode: String,
         val defaultDsh: String,
         val node: List<NodeEntry>,
@@ -45,19 +56,25 @@ object RuntimeConfig {
         /** 运行时包地址列表（按 Node 包所在的 Release 标签查找；解析配置时已按模板填好） */
         fun bundleUrls(tag: String): List<String> = node.firstOrNull { it.bundleTag == tag }?.bundleUrls ?: emptyList()
 
-        /** 内核依赖锁文件地址：模板带 {version}，按所选 DSH 版本替换 */
+        /** v109 及以前用的单个锁文件地址：模板带 {version}，按所选 DSH 版本替换 */
         fun lockUrls(version: String): List<String> =
             sources.lock.map { it.replace("{version}", version) }
     }
 
     private const val SCHEMA = 2
+
+    /** 版本号只允许「数字.数字.数字」加可选的预发布后缀（如 0.3.0-rc.4）；不允许 npm:、URL、空格等 */
+    val VERSION_RE = Regex("[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z]+(\\.[0-9A-Za-z]+)*)?")
+    private val SHA256_RE = Regex("[0-9a-f]{64}")
+    private val TAG_RE = Regex("[0-9A-Za-z._-]+")
+    private const val MAX_CONFIG_BYTES = 1_000_000
     private const val CACHE_NAME = "runtime-config.json"
     private const val CACHE_URL_NAME = "runtime-config.url"
     private const val ASSET_NAME = "runtime-default-config.json"
     private const val PUBKEY_ASSET = "config-pubkey.pem"
 
     /** 这份配置所在的 Release（发新版若带了新配置，改成新的标签；APK 内置的默认配置也来自这个 Release） */
-    const val CONFIG_RELEASE = "0.0.1-v109"
+    const val CONFIG_RELEASE = "0.0.1-v110"
 
     private const val RELEASE_URL = "https://github.com/zhizhicat/DSH-Mini/releases/download"
     /** 加速镜像：直连失败时依次尝试（前缀 + 原地址） */
@@ -178,30 +195,58 @@ object RuntimeConfig {
         val minApp = o.getInt("minAppVersion")
         check(minApp <= appVersionCode) { "config needs app >= $minApp" }
         val release = o.getString("configRelease")
-        check(release.matches(Regex("[0-9A-Za-z._-]+"))) { "bad configRelease" }
+        check(TAG_RE.matches(release)) { "bad configRelease" }
         val src = o.getJSONObject("sources")
         // 可选数组：字段缺失返回空表
         fun strings(key: String) = src.optJSONArray(key)?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
+        fun sha256(where: String, s: String): String {
+            check(SHA256_RE.matches(s)) { "bad sha256 for $where" }
+            return s
+        }
+        fun size(where: String, n: Long): Long {
+            check(n in 1..MAX_DOWNLOAD_BYTES) { "bad size for $where" }
+            return n
+        }
         val bundleTpl = strings("bundle")
+        check(bundleTpl.isNotEmpty()) { "config has no bundle sources" }
         val n = o.getJSONArray("node").let { a ->
             List(a.length()) { i ->
                 val e = a.getJSONObject(i)
                 val version = e.getString("version")
+                check(VERSION_RE.matches(version)) { "bad node version $version" }
                 val tag = e.getString("bundleTag")
-                NodeEntry(version, tag, bundleTpl.map { it.replace("{tag}", tag).replace("{node}", version) })
+                check(TAG_RE.matches(tag)) { "bad bundleTag $tag" }
+                NodeEntry(version, tag, bundleTpl.map { it.replace("{tag}", tag).replace("{node}", version) },
+                    sha256("node $version", e.getString("sha256")), size("node $version", e.getLong("size")))
             }
         }
         val d = o.getJSONArray("dsh").let { a ->
             List(a.length()) { i ->
                 val e = a.getJSONObject(i)
-                DshEntry(e.getString("version"), e.optString("published"), e.optString("node"))
+                val version = e.getString("version")
+                check(VERSION_RE.matches(version)) { "bad dsh version $version" }
+                DshEntry(version, e.optString("published"), e.optString("node"))
             }
         }
         check(n.isNotEmpty() && d.isNotEmpty()) { "config has no versions" }
+        // 打包的锁文件（v110 起）。模板地址与哈希必须成对出现
+        val locksTpl = strings("locks")
+        val locksObj = o.optJSONObject("locks")
+        val locks = if (locksObj == null && locksTpl.isEmpty()) null else {
+            check(locksObj != null && locksTpl.isNotEmpty()) { "config locks incomplete" }
+            val ltag = locksObj.getString("tag")
+            check(TAG_RE.matches(ltag)) { "bad locks tag" }
+            Locks(locksTpl.map { it.replace("{tag}", ltag) },
+                sha256("locks", locksObj.getString("sha256")), size("locks", locksObj.getLong("size")))
+        }
         val def = o.getJSONObject("default")
+        check(VERSION_RE.matches(def.getString("node")) && VERSION_RE.matches(def.getString("dsh"))) { "bad default versions" }
         return Config(o.optInt("configVersion", 0), SCHEMA, minApp, release,
-            Sources(strings("npmRegistry"), strings("lock")), def.getString("node"), def.getString("dsh"), n, d)
+            Sources(strings("npmRegistry"), strings("lock")), locks, def.getString("node"), def.getString("dsh"), n, d)
     }
+
+    /** 下载类文件（运行时包、锁文件包）的体积硬上限；配置里写的 size 另行逐个限制 */
+    const val MAX_DOWNLOAD_BYTES = 400L * 1024 * 1024
 
     private fun readText(url: String, timeoutMs: Int = 8_000): String =
         String(download(url, timeoutMs), Charsets.UTF_8)
@@ -261,9 +306,17 @@ object RuntimeConfig {
             conn.readTimeout = timeoutMs
             conn.instanceFollowRedirects = true
             check(conn.responseCode in 200..299) { "HTTP ${conn.responseCode}" }
+            // 边读边限长：超过上限立即中止，不先把整份读进内存再判断
             val out = java.io.ByteArrayOutputStream()
-            conn.inputStream.use { it.copyTo(out, 65536) }
-            check(out.size() <= 1_000_000) { "config too large" }
+            conn.inputStream.use { input ->
+                val buf = ByteArray(65536)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    check(out.size() + n <= MAX_CONFIG_BYTES) { "config too large" }
+                    out.write(buf, 0, n)
+                }
+            }
             return out.toByteArray()
         } finally {
             conn.disconnect()
