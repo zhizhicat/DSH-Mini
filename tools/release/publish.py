@@ -53,9 +53,11 @@ def main() -> int:
     ap.add_argument("--draft-only", action="store_true")
     a = ap.parse_args()
     d = pathlib.Path(a.dir)
-    files = sorted(p for p in d.iterdir() if p.is_file() and p.name != "SHA256SUMS")
+    # 更新说明只作为 Release 正文，不作为文件上传（文件名含中文，也不能放进下载地址）
+    notes_path = pathlib.Path(a.notes).resolve()
+    files = sorted(p for p in d.iterdir() if p.is_file() and p.name != "SHA256SUMS" and p.resolve() != notes_path)
     (d / "SHA256SUMS").write_text("".join(f"{sha256(p)}  {p.name}\n" for p in files))
-    body = pathlib.Path(a.notes).read_text(encoding="utf-8")
+    body = notes_path.read_text(encoding="utf-8")
     rel = api("POST", f"https://api.github.com/repos/{REPO}/releases", json.dumps({
         "tag_name": a.tag, "target_commitish": "main", "name": a.tag, "body": body, "draft": True}).encode())
     up = rel["upload_url"].split("{")[0]
