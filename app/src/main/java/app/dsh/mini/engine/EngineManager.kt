@@ -181,7 +181,8 @@ object EngineManager {
                     BufferedReader(java.io.InputStreamReader(p.inputStream)).useLines { lines ->
                         for (line in lines) {
                             synchronized(out) {
-                                out.write(line)
+                                // v111：落盘前打码敏感查询参数（就绪行含 ?token=…），内存态 readyUrl 保持原值
+                                out.write(Redactor.line(line))
                                 out.newLine()
                                 out.flush()
                             }
@@ -195,7 +196,7 @@ object EngineManager {
                 BufferedReader(java.io.InputStreamReader(p.errorStream)).useLines { lines ->
                     for (line in lines) {
                         synchronized(err) {
-                            err.write(line)
+                            err.write(Redactor.line(line))
                             err.newLine()
                             err.flush()
                         }

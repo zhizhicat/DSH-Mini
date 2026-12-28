@@ -624,12 +624,21 @@ class MainActivity : ComponentActivity() {
         uiState = UiState.IdleReady
     }
 
-    /** 清除 DeepSeek 账号凭据（grant）：停引擎后删除 ~/.dsh/.credentials.yaml */
+    /** 清除 DeepSeek 账号凭据（grant）：停引擎后删除 ~/.dsh/.credentials.yaml；
+     *  v111 起同时清 WebView 的 Cookie 与网站存储（网页端的登录态），做到名副其实的退出登录 */
     private fun clearAccountCredentials() {
         EngineManager.stop()
         EngineService.stop(this)
         engineUrl = null
         lastError = null
+        // Cookie / 网站存储是应用级存储，与 WebView 实例无关，主线程直接清
+        var webDataCleared = false
+        runCatching {
+            android.webkit.CookieManager.getInstance().removeAllCookies(null)
+            android.webkit.CookieManager.getInstance().flush()
+            android.webkit.WebStorage.getInstance().deleteAllData()
+            webDataCleared = true
+        }
         lifecycleScope.launch(Dispatchers.IO) {
             // harness home = DSH_HOME（files/dsh-home），凭据在其根目录；walk 兜底覆盖
             // 一切 .credentials.yaml，避免删错位置
@@ -638,10 +647,16 @@ class MainActivity : ComponentActivity() {
                 if (f.name == ".credentials.yaml" && f.isFile) { if (f.delete()) removed++ }
             }
             withContext(Dispatchers.Main) {
+                val msg = when {
+                    removed > 0 && webDataCleared -> "已清除账号凭据和页面登录信息，下次启动为未登录状态"
+                    removed > 0 -> "已清除账号凭据；页面登录信息清理失败，下次启动可能仍显示已登录"
+                    webDataCleared -> "未发现账号凭据，已清除页面登录信息"
+                    else -> "未发现账号凭据；页面登录信息清理失败"
+                }
                 android.widget.Toast.makeText(
                     this@MainActivity,
-                    if (removed > 0) "已清除账号凭据，引擎下次启动为未登录状态" else "未发现账号凭据",
-                    android.widget.Toast.LENGTH_SHORT,
+                    msg,
+                    android.widget.Toast.LENGTH_LONG,
                 ).show()
             }
         }
@@ -1235,7 +1250,7 @@ class MainActivity : ComponentActivity() {
                 SettingPermRow(fg, sub, "后台运行", "不受电池优化限制，保持引擎在后台运行", batteryOn) { requestIgnoreBattery() }
                 SettingPermRow(fg, sub, "存储", "读取照片、视频与音频", storageOn) { requestStorage() }
                 if (Build.VERSION.SDK_INT >= 30) {
-                    SettingPermRow(fg, sub, "所有文件", "管理手机存储中的全部文件", allFilesOn) { openAllFilesSettings() }
+                    SettingPermRow(fg, sub, "所有文件", "管理手机存储中的全部文件。开启后 AI 执行的命令可以读写整个共享存储（下载、文档等），建议只在需要时开启", allFilesOn) { openAllFilesSettings() }
                 }
             }
 
@@ -1446,7 +1461,7 @@ class MainActivity : ComponentActivity() {
                 textContentColor = fg,
                 onDismissRequest = { showClearCredDialog = false },
                 title = { Text("清除账号凭据") },
-                text = { Text("将停止引擎并删除 DeepSeek 登录凭据（相当于退出登录）。清除后可重新登录，继续吗？") },
+                text = { Text("将停止引擎，并删除 DeepSeek 登录凭据和页面保存的登录信息（Cookie 与网站数据）。清除后可重新登录，继续吗？") },
                 confirmButton = {
                     TextButton(onClick = { showClearCredDialog = false; clearAccountCredentials() }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("清除") }
                 },
@@ -1853,7 +1868,8 @@ class MainActivity : ComponentActivity() {
                             // 非 WebUI 域名的 http(s) 链接（如登录 DeepSeek 官网）跳系统浏览器
                             override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
                                 val u = request.url
-                                consoleErrors.add("nav: ${u}")
+                                // v111：导航记录只留协议/主机/端口/路径，查询串里可能有访问令牌
+                                consoleErrors.add("nav: " + app.dsh.mini.engine.Redactor.url(u))
                                 val isLocal = u.host == "127.0.0.1" || u.host == "localhost"
                                 if (!isLocal && (u.scheme == "http" || u.scheme == "https")) {
                                     runCatching {
@@ -1906,7 +1922,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             override fun onReceivedError(view: WebView, req: android.webkit.WebResourceRequest, err: android.webkit.WebResourceError) {
-                                consoleErrors.add("load: ${err.description} ${req.url}")
+                                consoleErrors.add("load: ${err.description} " + app.dsh.mini.engine.Redactor.url(req.url))
                             }
                         }
                         var toastCount = 0
