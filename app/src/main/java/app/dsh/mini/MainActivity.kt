@@ -630,6 +630,9 @@ class MainActivity : ComponentActivity() {
         EngineManager.stop()
         EngineService.stop(this)
         engineUrl = null
+        // 与 stopEngine 一致：先把界面改回「已就绪」，否则进程退出回调会把这次主动停止
+        // 当成意外退出，生成一份「引擎已退出（code 0）」的报错（v110 即存在，v111 真机复现）
+        uiState = UiState.IdleReady
         lastError = null
         // Cookie / 网站存储是应用级存储，与 WebView 实例无关，主线程直接清
         var webDataCleared = false
