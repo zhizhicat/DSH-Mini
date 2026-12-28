@@ -583,7 +583,17 @@ class MainActivity : ComponentActivity() {
                                 appendLine("【结论】引擎已退出（code $code）" + (verdict?.let { "：$it" } ?: ""))
                                 appendLine()
                                 appendLine("【环境】")
-                                appendLine("内核 ${RuntimeInstaller.DSH_KERNEL_VERSION.removePrefix("@deepseek-ai/dsh@")}")
+                                // v113：报告里写实际安装的内核版本；与配置默认值不同时两个都显示
+                                val installedKernel = runCatching {
+                                    Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
+                                        .find(File(layout.dshDir, "node_modules/@deepseek-ai/dsh/package.json").readText())
+                                        ?.groupValues?.get(1)
+                                }.getOrNull()
+                                val configuredKernel = RuntimeInstaller.DSH_KERNEL_VERSION.removePrefix("@deepseek-ai/dsh@")
+                                appendLine(
+                                    "内核 ${installedKernel ?: "（未读到）"}" +
+                                        if (installedKernel != null && installedKernel != configuredKernel) "（配置默认 $configuredKernel）" else "",
+                                )
                                 appendLine("堆上限 ${oldSpace}MB（V8 argv 生效）")
                                 appendLine("CA 证书 ${if (caFile.isFile) "已生成" else "未生成"}")
                                 appendLine()

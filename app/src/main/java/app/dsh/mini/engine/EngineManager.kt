@@ -91,8 +91,9 @@ object EngineManager {
             add("--port")
             add(port.toString())
         }
-        // su 闸门（同官方安卓版做法）：PATH 首位放一个只报错的 su 遮罩，
-        // AI 子进程调用 su 一律失败，覆盖系统的 /system/bin/su（已 root 的机器也不放行）
+        // su 闸门（同官方安卓版做法）：PATH 首位放一个只报错的 su 遮罩。
+        // 作用范围仅限按名字调用 su 的情况（PATH 查找先命中这里）；按绝对路径调用 /system/bin/su
+        // 不经过 PATH，这里拦不住。真正的边界是安卓应用沙箱——未 root 的机器上系统本就没有可用的 su。
         val gateDir = l.binDir.apply { mkdirs() }
         val suShim = File(gateDir, "su")
         suShim.writeText(
@@ -275,9 +276,10 @@ object EngineManager {
      * node-addon-require-builtin 的 Android 适配（幂等，启动引擎前调用）。
      * 官方未发布 android-arm64 预编译包且发布包不含 native sources，故自行从
      * 官方源码（deepseek-ai/dsh-node-addon-require-builtin）交叉编译：
-     * bundle 内 native/napi-v9-android-arm64/require_builtin.node（NDK r30，静态 libc++），
-     * 启动前放置到 npm 包约定的本地 build 路径。缺失时退回 JS stub（语义等价的
-     * 无限制变体：requireBuiltin(id) → Node 内置 require，isAllowedInternalId() → true）。
+     * APK 内 assets/runtime/require_builtin.node（NDK r30，静态 libc++），释放后位于 native/napi-v9-android-arm64/，
+     * 启动前放置到 npm 包约定的本地 build 路径。没有这个模块时引擎无法启动
+     * （v53 实证：JS 替代实现加载不了内核需要的内部模块），下面的兜底只用于让报错指向缺模块。
+     * 模块文件随 APK 发布（assets/runtime），由 RuntimeInstaller.extractNativeBinding 释放到 native/ 目录。
      */
     private fun ensureRequireBuiltinBinding(l: RuntimeInstaller.Layout) {
         val pkgDir = File(l.dshDir, "node_modules/node-addon-require-builtin")
@@ -313,14 +315,14 @@ object EngineManager {
             }
             return
         }
-        // 兜底：bundle 未释放 native 版时退回 stub（启动会因 internal/* 不可加载
-        // 而失败，但报错明确指向缺 binding，好过静默）
+        // 兜底：native/ 目录里没有模块时写入 JS 替代入口。它不能让引擎启动（见上），
+        // 只是把失败原因写明为「缺模块」，好过静默
         if (indexJs.exists() && !indexJs.readText().contains("js-stub")) {
             indexJs.writeText(JS_STUB_INDEX)
         }
     }
 
-    /** JS stub 版 node-addon-require-builtin 入口（v53 起强制使用，native 嫌疑待排除） */
+    /** JS 替代版 node-addon-require-builtin 入口（仅作兜底；v53 实证它无法让引擎启动，正常路径用的是 native 版） */
     private val JS_STUB_INDEX = """
         "use strict";
         // DSH-Mini Android stub: no android-arm64 prebuild published upstream.

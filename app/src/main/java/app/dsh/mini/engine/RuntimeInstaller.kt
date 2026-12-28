@@ -121,16 +121,35 @@ object RuntimeInstaller {
 
     /**
      * 从 APK assets 释放原生 require_builtin.node（android-arm64 N-API，NDK r30 交叉编译）。
-     * 与 bundle 解耦：装 App 即得，不依赖 bundle 重新下载。幂等。
+     * 与 bundle 解耦：装 App 即得，不依赖 bundle 重新下载。
+     * v113 起带版本判断：已有文件与 APK 内文件指纹不同（APK 升级带来的新版）才替换，
+     * 此前是「有就不动」，升级 APK 后不会更新到新版模块。先写临时文件再改名，中途失败不留半个文件。
      */
     fun extractNativeBinding(context: Context, l: Layout) {
         val dstDir = File(l.nativeDir, "napi-v9-android-arm64")
         val dst = File(dstDir, "require_builtin.node")
-        if (dst.isFile) return
+        val assetSha = context.assets.open("runtime/require_builtin.node").use { input -> sha256Of(input) }
+        val currentSha = if (dst.isFile) runCatching { sha256Of(dst) }.getOrNull() else null
+        if (currentSha == assetSha) return
         dstDir.mkdirs()
+        val tmp = File(dstDir, "require_builtin.node.tmp")
         context.assets.open("runtime/require_builtin.node").use { input ->
-            FileOutputStream(dst).use { input.copyTo(it) }
+            FileOutputStream(tmp).use { input.copyTo(it) }
         }
+        check(sha256Of(tmp) == assetSha) { "require_builtin.node 释放后指纹不符" }
+        dst.delete()
+        check(tmp.renameTo(dst)) { "require_builtin.node 落位失败" }
+    }
+
+    private fun sha256Of(input: InputStream): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(1 shl 16)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            md.update(buf, 0, n)
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     /**
@@ -176,10 +195,10 @@ object RuntimeInstaller {
             )
         }
 
-        // 3) node-pty linux prebuild 禁用（登录 SIGSEGV 二分实验）：伪装 platform=linux
-        //    后 node-gyp-build 会选中 glibc 编译的 pty.node，bionic 加载/执行行为存疑；
-        //    改名让它优雅报错（MODULE_NOT_FOUND）而非疑似段错误。禁用后终端功能不可用，
-        //    但登录链路可继续二分归因。
+        // 3) node-pty 的 linux-arm64 预编译包禁用：伪装 platform=linux 后
+        //    node-gyp-build 会选中这个 glibc 编译的 pty.node，bionic 加载/执行行为不可靠；
+        //    改名让它明确报错（MODULE_NOT_FOUND）而不是疑似段错误。代价是终端功能不可用。
+        //    （此项是登录崩溃排查期间定下的做法，因上面的可靠性问题继续保留。）
         runCatching {
             val ptyPrebuilds = File(l.dshDir, "node_modules/node-pty/prebuilds/linux-arm64")
             val disabled = File(l.dshDir, "node_modules/node-pty/prebuilds/linux-arm64.disabled")
@@ -201,7 +220,8 @@ object RuntimeInstaller {
     }.getOrNull()
 
     /**
-     * 可续传下载：已有 .part 就带 Range 头从断点续传；源不认 Range（回 200）则清掉重来。
+     * 可续传下载：已有 .part 就带 Range 头从断点续传；源不认 Range（回 200）或应答的起点对不上则清掉重来。
+     * 换源时 .part 保留，接着已下载的部分继续。
      * 首次连接把标签与总长度记到 runtime-bundle.part.json；下完校验长度。
      * [expected]：配置里写明的文件长度（>0 时服务器声明的总长必须与它一致，多一个字节都中止）；0 时只受硬上限约束。
      * 返回是否用到了续传段（调用方据此在解压失败时判断坏段）。
@@ -225,11 +245,19 @@ object RuntimeInstaller {
             return downloadResumable(l, tag, url, part, null, expected, onFraction)
         }
         check(conn.responseCode in 200..299) { "download failed: HTTP ${conn.responseCode}" }
-        // Content-Range: bytes 1000-9999/10000 → 取总长；续传时缺这个头就不能用（206 的 Content-Length 只是剩余长度）
-        val total = if (have > 0) {
-            Regex("/(\\d+)\\s*$").find(conn.getHeaderField("Content-Range") ?: "")?.groupValues?.get(1)?.toLongOrNull()
+        // Content-Range: bytes 1000-9999/10000 → 起点与总长都要核对（206 的 Content-Length 只是剩余长度）。
+        // v113：起点必须等于已有的字节数，否则这个源给的不是接着同一位置，丢掉断点从头发；
+        // 换源时保留已下载部分（各源文件相同，整体 SHA-256 仍做最终校验）。
+        val contentRange = if (have > 0) {
+            Regex("bytes\\s+(\\d+)-(\\d+)/(\\d+)\\s*$").find(conn.getHeaderField("Content-Range") ?: "")
                 ?: error("download resume: no Content-Range")
-        } else conn.contentLengthLong
+        } else null
+        if (contentRange != null && contentRange.groupValues[1].toLong() != have) {
+            conn.disconnect()
+            part.delete()
+            return downloadResumable(l, tag, url, part, null, expected, onFraction)
+        }
+        val total = contentRange?.groupValues?.get(3)?.toLong() ?: conn.contentLengthLong
         check(total > 0) { "download failed: no length" }
         check(expected <= 0 || total == expected) { "download size mismatch: $total，清单写的是 $expected" }
         check(total <= cap) { "download too large: $total" }
