@@ -548,10 +548,13 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         engineUrl = url
                         uiState = UiState.Running
+                        EngineService.update(this@MainActivity)  // v112：通知文字随就绪状态更新
                     }
                 },
                 onExit = { code ->
                     runOnUiThread {
+                        // v112：引擎退出后刷新通知文字（服务若已停止则通知已移除，此处无影响）
+                        EngineService.update(this@MainActivity)
                         if (uiState == UiState.Running || uiState == UiState.Starting) {
                             uiState = UiState.IdleReady
                             val engineLog = runCatching {
@@ -566,6 +569,7 @@ class MainActivity : ComponentActivity() {
                             }.getOrDefault(emptyList()) ?: emptyList()
                             val oom = engineLog.contains("Allocation failed - JavaScript heap out of memory")
                             val verdict = when {
+                                EngineManager.readyRejection() != null -> "就绪地址未通过校验，已主动停止（${EngineManager.readyRejection()}）"
                                 oom -> "堆内存耗尽"
                                 code == 139 -> "内存耗尽或原生崩溃（SIGSEGV）"
                                 else -> null
@@ -1860,6 +1864,10 @@ class MainActivity : ComponentActivity() {
                         // 新窗口请求（target="_blank" / window.open）走 onCreateWindow，
                         // 不装这个通道点登录类链接会被 WebView 吞掉直接白屏
                         settings.setSupportMultipleWindows(true)
+                        // v112：页面不得打开本地文件与内容提供器；不允许 https 页面混入 http 资源
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         addJavascriptInterface(object {
                             @android.webkit.JavascriptInterface
                             fun onLayoutBroken() {
@@ -1873,7 +1881,9 @@ class MainActivity : ComponentActivity() {
                                 val u = request.url
                                 // v111：导航记录只留协议/主机/端口/路径，查询串里可能有访问令牌
                                 consoleErrors.add("nav: " + app.dsh.mini.engine.Redactor.url(u))
-                                val isLocal = u.host == "127.0.0.1" || u.host == "localhost"
+                                // v112：本地来源须同时满足主机与端口（只认引擎自己的那个端口）
+                                val isLocal = (u.host == "127.0.0.1" || u.host == "localhost") &&
+                                    u.port == EngineManager.DEFAULT_PORT
                                 if (!isLocal && (u.scheme == "http" || u.scheme == "https")) {
                                     runCatching {
                                         android.content.Intent(android.content.Intent.ACTION_VIEW, u).let {
@@ -1956,6 +1966,13 @@ class MainActivity : ComponentActivity() {
                                 view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message,
                             ): Boolean {
                                 val tmp = WebView(view.context)
+                                // v112：临时 WebView 只用来接住一次导航，交出去之后立即销毁
+                                var disposed = false
+                                fun dispose(w: WebView) {
+                                    if (disposed) return
+                                    disposed = true
+                                    w.post { runCatching { w.destroy() } }
+                                }
                                 tmp.webViewClient = object : WebViewClient() {
                                     override fun shouldOverrideUrlLoading(v: WebView, request: android.webkit.WebResourceRequest): Boolean {
                                         val u = request.url
@@ -1967,9 +1984,12 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         }
+                                        dispose(v)
                                         return true  // 一律吞掉：外部浏览器已接手 / 本地链接不另开窗口
                                     }
                                 }
+                                // 新窗口没有发生导航时（如 about:blank）上面不会触发，兜底定时销毁
+                                tmp.postDelayed({ dispose(tmp) }, 5000)
                                 (resultMsg.obj as WebView.WebViewTransport).webView = tmp
                                 resultMsg.sendToTarget()
                                 return true

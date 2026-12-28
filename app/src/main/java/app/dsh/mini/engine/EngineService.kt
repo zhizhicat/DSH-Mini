@@ -33,6 +33,36 @@ class EngineService : Service() {
             context.startService(Intent(context, EngineService::class.java).setAction(ACTION_STOP))
         }
 
+        /** 引擎状态变化后刷新通知文字（启动中 / 运行中 / 已停止） */
+        fun update(context: Context) {
+            if (!notificationGranted(context)) return
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm.notify(NOTIFICATION_ID, build(context))
+        }
+
+        private fun build(context: Context): Notification {
+            val text = when {
+                EngineManager.readyUrl() != null -> "引擎运行中 · 点按返回"
+                EngineManager.isRunning() -> "引擎启动中…"
+                else -> "引擎已停止 · 点按返回"
+            }
+            // 点按通知回到应用（已在栈顶则交给原实例，不重建）
+            val tap = Intent(context, app.dsh.mini.MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
+            val pi = android.app.PendingIntent.getActivity(
+                context, 0, tap,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+            )
+            return NotificationCompat.Builder(context, CHANNEL_ID)
+                .setContentTitle("DSH-Mini")
+                .setContentText(text)
+                .setContentIntent(pi)
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setOngoing(true)
+                .build()
+        }
+
         /** Android 13+ 通知权限是否已授予 */
         fun notificationGranted(context: Context): Boolean =
             Build.VERSION.SDK_INT < 33 ||
@@ -60,27 +90,33 @@ class EngineService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            else -> {
-                if (Build.VERSION.SDK_INT >= 34) {
-                    startForeground(
-                        NOTIFICATION_ID, buildNotification(),
-                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-                    )
-                } else {
-                    startForeground(NOTIFICATION_ID, buildNotification())
-                }
+            ACTION_START -> {
+                startForegroundChecked(build(this))
                 return START_STICKY
+            }
+            // intent 为 null = 应用进程被系统回收后服务被自动拉起。引擎进程随应用进程一起没了，
+            // 这里不再只挂一个空通知装作在运行：引擎确实不在就直接收摊（v112）
+            else -> {
+                if (EngineManager.isRunning()) {
+                    startForegroundChecked(build(this))
+                    return START_STICKY
+                }
+                stopSelf()
+                return START_NOT_STICKY
             }
         }
     }
 
-    private fun buildNotification(): Notification =
-        NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("DSH-Mini")
-            .setContentText(if (EngineManager.readyUrl() != null) "引擎运行中 · 点按返回" else "引擎启动中…")
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setOngoing(true)
-            .build()
+    private fun startForegroundChecked(n: Notification) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(
+                NOTIFICATION_ID, n,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, n)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 

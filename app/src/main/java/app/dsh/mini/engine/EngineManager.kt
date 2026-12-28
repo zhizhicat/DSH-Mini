@@ -16,8 +16,17 @@ import java.io.InputStreamReader
  */
 object EngineManager {
 
+    /** 引擎 web 端口（启动参数与就绪地址校验共用同一个值） */
+    const val DEFAULT_PORT = 3080
+
     private var process: Process? = null
     private var readyUrl: String? = null
+
+    /** 就绪地址没通过校验时的原因（null = 未发生）；供退出报错链路引用 */
+    @Volatile
+    private var readyRejection: String? = null
+
+    fun readyRejection(): String? = readyRejection
 
     /** 引擎是否在运行 */
     fun isRunning(): Boolean =
@@ -28,15 +37,32 @@ object EngineManager {
         if (isRunning()) readyUrl else null
 
     /**
+     * 就绪地址校验（v112）：只接受 http、主机 127.0.0.1、端口等于启动时指定的端口、带非空 token 的地址。
+     * @return null 表示通过；否则返回不通过的原因（不含令牌本身）
+     */
+    fun readyUrlProblem(raw: String, port: Int): String? {
+        val u = runCatching { java.net.URI(raw.trim()) }.getOrNull() ?: return "地址无法解析"
+        if (!u.scheme.equals("http", ignoreCase = true)) return "协议不是 http（${u.scheme}）"
+        if (!u.host.equals("127.0.0.1", ignoreCase = true)) return "主机不是 127.0.0.1（${u.host}）"
+        if (u.port != port) return "端口不是 $port（${u.port}）"
+        if (u.rawUserInfo != null) return "地址里带了用户信息"
+        val token = u.rawQuery.orEmpty().split('&')
+            .firstOrNull { it == "token" || it.startsWith("token=") }
+            ?.removePrefix("token=")
+        if (token.isNullOrEmpty()) return "缺少 token"
+        return null
+    }
+
+    /**
      * 启动引擎。
      * @param l 目录结构（files/{runtime,dsh-home,workspace,tmp}，见 RuntimeInstaller.Layout）
-     * @param port web 端口（默认 3080）
+     * @param port web 端口（默认 [DEFAULT_PORT]）
      * @param onReady 就绪回调（子线程，携带 tokenized URL）
      * @param onExit 进程退出回调（子线程，携带 exit code）
      */
     fun start(
         l: RuntimeInstaller.Layout,
-        port: Int = 3080,
+        port: Int = DEFAULT_PORT,
         extraEnv: Map<String, String> = emptyMap(),
         nodeArgs: List<String> = emptyList(),
         onReady: (String) -> Unit,
@@ -51,6 +77,7 @@ object EngineManager {
         ensureRequireBuiltinBinding(l)
 
         readyUrl = null
+        readyRejection = null
         val argv = buildList {
             add(nodeBin.absolutePath)
             addAll(nodeArgs)
@@ -187,8 +214,23 @@ object EngineManager {
                                 out.flush()
                             }
                             if (line.startsWith("dsh web: ")) {
-                                readyUrl = line.removePrefix("dsh web: ").trim()
-                                readyUrl?.let(onReady)
+                                // v112：只认第一次就绪信号；地址须通过校验，不通过则记原因并停掉引擎
+                                if (readyUrl == null && readyRejection == null) {
+                                    val raw = line.removePrefix("dsh web: ").trim()
+                                    val problem = readyUrlProblem(raw, port)
+                                    if (problem == null) {
+                                        readyUrl = raw
+                                        onReady(raw)
+                                    } else {
+                                        readyRejection = problem
+                                        synchronized(out) {
+                                            out.write("[DSH-Mini] 就绪地址未通过校验，已停止引擎：$problem")
+                                            out.newLine()
+                                            out.flush()
+                                        }
+                                        runCatching { p.destroy() }
+                                    }
+                                }
                             }
                         }
                     }
