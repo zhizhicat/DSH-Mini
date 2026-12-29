@@ -1013,6 +1013,8 @@ class MainActivity : ComponentActivity() {
         val pal = Pal(appIsDark())
         animateBarColor(pal.bg)
         barBgDrawable?.setStroke(dp(1f), pal.sub)
+        // 点击层固定为底栏原始尺寸：不能用 match_parent，那会把收起后的底栏撑到整屏高
+        navCover.layoutParams = navCover.layoutParams.apply { width = barFullW; height = barH }
         navCover.visibility = View.VISIBLE
         navCover.isClickable = false   // 收拢期间先不接点击，滑到位后可点开
         barJob = lifecycleScope.launch {
@@ -1409,7 +1411,8 @@ class MainActivity : ComponentActivity() {
 
         when (section) {
             null -> for (name in listOf("通用", "主题", "权限", "运行时", "诊断", "关于")) {
-                group { row(name, arrow = true) { openSection(name) } }
+                // 设置首页六行直接排列、行距 8dp（与 v113 一致：首页不套分组容器，分组容器会多出 18dp）
+                settingsRoot.row(name, arrow = true) { openSection(name) }
             }
             "通用" -> group {
                 val r = row("启动成功后自动进入 DSH 界面")

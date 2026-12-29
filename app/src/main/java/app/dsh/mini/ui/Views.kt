@@ -106,6 +106,7 @@ class IconView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
 
     override fun onDraw(c: Canvas) {
         val s = width / 24f
+        paint.color = color
         paint.strokeWidth = dp(context, 2f)
         fun l(x1: Float, y1: Float, x2: Float, y2: Float) = c.drawLine(x1 * s, y1 * s, x2 * s, y2 * s, paint)
         val p = Path()

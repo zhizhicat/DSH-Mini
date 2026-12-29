@@ -67,6 +67,19 @@ class LaunchSmokeTest {
                 walk(root)
                 assertTrue(labels.containsAll(listOf("通用", "主题", "权限", "运行时", "诊断", "关于")))
 
+                // 收起底栏：收起后高度不变、宽度缩成与高度相等（圆环）；点圆环展开后宽度恢复
+                val bar = act.findViewById<View>(R.id.nav_bar)
+                val h0 = bar.height
+                val w0 = bar.width
+                assertTrue(h0 > 0 && w0 > h0)
+                act.findViewById<View>(R.id.nav_hide).performClick()
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(800))
+                assertEquals("收起后高度不应变化", h0, bar.height)
+                assertEquals("收起后应为圆环", h0, bar.layoutParams.width)
+                act.findViewById<View>(R.id.nav_cover).performClick()
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(800))
+                assertEquals("展开后宽度应恢复", w0, bar.layoutParams.width)
+
                 // 进入运行态：建网页层、自动跳到 DSH 页、底栏收起
                 set(act, "uiState", uiState("Running"))
                 set(act, "engineUrl", "http://127.0.0.1:8787/?token=abc")

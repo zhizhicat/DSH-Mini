@@ -189,8 +189,8 @@
         <!-- 收起后盖住原按钮，把点击交给圆环 -->
         <View
             android:id="@+id/nav_cover"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
             android:visibility="gone" />
         <!-- 圆环里的三条横线 -->
         <app.dsh.mini.ui.IconView
