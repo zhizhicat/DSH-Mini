@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主界面：三层常驻（网页层 / 设置页 / 首页）+ 底部导航。
+     三层都铺满整屏，靠横向位移切换（与 v113 的 Compose 版结构一致：网页切走只隐藏不销毁）。
+     颜色全部由 MainActivity 按主题在代码里设置，这里只定结构、尺寸与字号。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- 网页层：引擎运行时才有内容，由代码往里放 WebView -->
+    <FrameLayout
+        android:id="@+id/web_frame"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- 设置页：整页常驻不重建，内容按当前分类在代码里生成 -->
+    <ScrollView
+        android:id="@+id/settings_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:overScrollMode="never"
+        android:scrollbars="none">
+        <LinearLayout
+            android:id="@+id/settings_root"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:gravity="center_horizontal"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="96dp" />
+    </ScrollView>
+
+    <!-- 首页 -->
+    <LinearLayout
+        android:id="@+id/home_root"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:gravity="center_horizontal"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="96dp">
+
+        <Space
+            android:layout_width="match_parent"
+            android:layout_height="10dp" />
+
+        <TextView
+            android:id="@+id/home_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="首页"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <Space
+            android:layout_width="match_parent"
+            android:layout_height="26dp" />
+
+        <!-- 状态圆环与环心文字 -->
+        <FrameLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content">
+            <app.dsh.mini.ui.StatusRingView
+                android:id="@+id/ring"
+                android:layout_width="120dp"
+                android:layout_height="120dp" />
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:orientation="vertical"
+                android:gravity="center_horizontal">
+                <TextView
+                    android:id="@+id/ring_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textSize="15sp" />
+                <TextView
+                    android:id="@+id/ring_sub"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- 安装中：环下一行阶段文字 -->
+        <TextView
+            android:id="@+id/stage_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <!-- 异常：环下一句人话提示，点击看完整报错 -->
+        <TextView
+            android:id="@+id/error_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:padding="8dp"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <Space
+            android:layout_width="match_parent"
+            android:layout_height="22dp" />
+
+        <!-- 主按钮：宽度占屏幕三分之二，外观由代码按主题设置 -->
+        <TextView
+            android:id="@+id/primary_btn"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:gravity="center"
+            android:textSize="15sp" />
+    </LinearLayout>
+
+    <!-- 底部导航：胶囊容器居中、四个按钮等宽；收起时缩成圆环并停靠右下角 -->
+    <FrameLayout
+        android:id="@+id/nav_bar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="12dp">
+        <LinearLayout
+            android:id="@+id/nav_items"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
+            <!-- 四个按钮：图标在代码里指定 -->
+            <LinearLayout
+                android:id="@+id/nav_home"
+                style="@style/NavItem">
+                <app.dsh.mini.ui.IconView
+                    android:id="@+id/nav_home_icon"
+                    style="@style/NavItemIcon" />
+                <TextView
+                    android:id="@+id/nav_home_label"
+                    style="@style/NavItemLabel"
+                    android:text="首页" />
+            </LinearLayout>
+            <LinearLayout
+                android:id="@+id/nav_dsh"
+                style="@style/NavItem">
+                <app.dsh.mini.ui.IconView
+                    android:id="@+id/nav_dsh_icon"
+                    style="@style/NavItemIcon" />
+                <TextView
+                    android:id="@+id/nav_dsh_label"
+                    style="@style/NavItemLabel"
+                    android:text="DSH" />
+            </LinearLayout>
+            <LinearLayout
+                android:id="@+id/nav_settings"
+                style="@style/NavItem">
+                <app.dsh.mini.ui.IconView
+                    android:id="@+id/nav_settings_icon"
+                    style="@style/NavItemIcon" />
+                <TextView
+                    android:id="@+id/nav_settings_label"
+                    style="@style/NavItemLabel"
+                    android:text="设置" />
+            </LinearLayout>
+            <LinearLayout
+                android:id="@+id/nav_hide"
+                style="@style/NavItem">
+                <app.dsh.mini.ui.IconView
+                    android:id="@+id/nav_hide_icon"
+                    style="@style/NavItemIcon" />
+                <TextView
+                    android:id="@+id/nav_hide_label"
+                    style="@style/NavItemLabel"
+                    android:text="隐藏底栏" />
+            </LinearLayout>
+        </LinearLayout>
+        <!-- 收起后盖住原按钮，把点击交给圆环 -->
+        <View
+            android:id="@+id/nav_cover"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone" />
+        <!-- 圆环里的三条横线 -->
+        <app.dsh.mini.ui.IconView
+            android:id="@+id/nav_burger"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_gravity="center"
+            android:alpha="0" />
+    </FrameLayout>
+</FrameLayout>

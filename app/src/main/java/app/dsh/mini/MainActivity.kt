@@ -1,121 +1,52 @@
 package app.dsh.mini
 
 import android.Manifest
+import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.animation.ArgbEvaluator
+import android.graphics.drawable.GradientDrawable
+import android.graphics.Typeface
 import android.net.Uri
+import android.animation.ValueAnimator
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewPropertyAnimator
+import android.view.animation.PathInterpolator
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.activity.compose.BackHandler
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.foundation.layout.width
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.border
-import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.requiredWidth
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.runtime.rememberCoroutineScope
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.zIndex
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import app.dsh.mini.engine.EngineManager
 import app.dsh.mini.engine.EngineService
 import app.dsh.mini.engine.RuntimeConfig
 import app.dsh.mini.engine.RuntimeInstaller
+import app.dsh.mini.ui.FlowLayout
+import app.dsh.mini.ui.IconView
+import app.dsh.mini.ui.StatusRingView
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -128,6 +59,7 @@ import kotlinx.coroutines.withContext
 /**
  * DSH-Mini 主页（方案 B 状态卡 · 极简黑白 · 跟随系统）。
  * 三态流转：未安装 → 安装中 → 就绪 → 运行中（WebView）。
+ * 界面层：安卓系统 View + XML（本分支由 Compose 版 v113 改写而来，行为逐项对照 v113）。
  */
 class MainActivity : ComponentActivity() {
 
@@ -135,37 +67,37 @@ class MainActivity : ComponentActivity() {
         NotInstalled, Installing, IdleReady, Starting, Running
     }
 
-    private var uiState by mutableStateOf(UiState.NotInstalled)
+    private var uiState by render(UiState.NotInstalled)
     /** 上次全量安装没装完就退出了 App：首页显示「未完成 / 继续安装运行时」 */
-    private var pendingInstall by mutableStateOf(false)
-    private var progress by mutableStateOf(0f)
-    private var stage by mutableStateOf("")
-    private var engineUrl by mutableStateOf<String?>(null)
-    private var lastError by mutableStateOf<String?>(null)
-    private var showErrDialog by mutableStateOf(false)
+    private var pendingInstall by render(false)
+    private var progress by render(0f)
+    private var stage by render("")
+    private var engineUrl by render<String?>(null)
+    private var lastError by render<String?>(null)
+    private var showErrDialog by render(false)
     /** 冷启动时发现运行时包需要更新：先弹窗，用户确认后才下载（v110 起）。null = 没有待确认的更新 */
-    private var pendingBundleUpgrade by mutableStateOf<RuntimeInstaller.Selection?>(null)
+    private var pendingBundleUpgrade by render<RuntimeInstaller.Selection?>(null)
     // 设置项：启动成功后自动进入 DSH 界面（默认开）
-    private var autoEnter by mutableStateOf(true)
+    private var autoEnter by render(true)
     // 远程配置（版本清单与下载源）：启动先用缓存/内置，后台三路竞速拉新；origin 记录当前清单的来路（页面底部展示）
-    private var appConfig by mutableStateOf<RuntimeConfig.Config?>(null)
-    private var configOrigin by mutableStateOf("")
-    private var configChecking by mutableStateOf(false)
+    private var appConfig by render<RuntimeConfig.Config?>(null)
+    private var configOrigin by render("")
+    private var configChecking by render(false)
     // 各下载源的最近一次测速结果（源地址 → 毫秒，null = 不通），与配置里的源一一对应
-    private var probeLatency by mutableStateOf<Map<String, Long?>>(emptyMap())
-    private var probing by mutableStateOf(false)
+    private var probeLatency by render<Map<String, Long?>>(emptyMap())
+    private var probing by render(false)
     // 「下载源与版本」页选中的版本（内存态，选中即刷新；持久值在 SharedPreferences，启动时读入）
-    private var pickedNode by mutableStateOf<String?>(null)
-    private var pickedDsh by mutableStateOf<String?>(null)
+    private var pickedNode by render<String?>(null)
+    private var pickedDsh by render<String?>(null)
     // 「下载源与版本」页就地下载：结果状态（成功/失败文案，回到该页可见）。
     // 下载过程本身跳回首页用状态圆环展示（复用 Installing 态的 progress/stage）
-    private var dlStatus by mutableStateOf<String?>(null)
+    private var dlStatus by render<String?>(null)
     // 自增即请求跳回首页：下载页点「下载」后到主页看圆环进度
-    private var jumpToHome by mutableIntStateOf(0)
+    private var jumpToHome by render(0)
     // 下载完成后自增，触发设置页重读本地运行时版本
-    private var verTick by mutableIntStateOf(0)
+    private var verTick by render(0)
     // 主题：light=白色，dark=黑色，system=跟随系统深夜模式
-    private var themeMode by mutableStateOf("system")
+    private var themeMode by render("system")
 
     private val layout by lazy {
         RuntimeInstaller.layout(filesDir)
@@ -183,7 +115,7 @@ class MainActivity : ComponentActivity() {
         }
 
     /** 设置页重新可见时自增，权限行据此重查状态（从系统设置返回后立即变成"已开启"） */
-    private var permTick by mutableIntStateOf(0)
+    private var permTick by render(0)
 
     // ---- 网页里的文件选择（<input type="file">）：转交系统文件选择器 ----
     private var fileChooserCallback: android.webkit.ValueCallback<Array<Uri>>? = null
@@ -293,8 +225,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // edge-to-edge：内容延伸到状态栏/导航栏底下占满全屏
-        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= 33) {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -312,7 +242,10 @@ class MainActivity : ComponentActivity() {
         if (RuntimeInstaller.needsBundleUpgrade(layout, currentSelection().bundleTag)) pendingBundleUpgrade = currentSelection()
         autoEnter = getSharedPreferences("dsh_settings", MODE_PRIVATE).getBoolean("auto_enter_dsh", true)
         themeMode = getSharedPreferences("dsh_settings", MODE_PRIVATE).getString("theme_mode", "system") ?: "system"
-        setContent { Home() }
+        setContentView(R.layout.activity_main)
+        bindViews()
+        setupViews()
+        renderNow()
     }
 
     // ===== 版本清单（远程配置）与下载源 =====
@@ -548,6 +481,9 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         engineUrl = url
                         uiState = UiState.Running
+                        // 启动成功自动进 DSH 页（受设置开关控制）：在这里直接翻页，
+                        // 不依赖刷新流程里的联动判断，避免状态先后顺序导致漏跳
+                        if (autoEnter) page = 1
                         EngineService.update(this@MainActivity)  // v112：通知文字随就绪状态更新
                     }
                 },
@@ -705,15 +641,11 @@ class MainActivity : ComponentActivity() {
             layout.tmpDir.deleteRecursively()
             layout.legacyDshDir.deleteRecursively()
         }
-    }
-
-    /** 当前是否深色：白色/黑色由设置直接决定，跟随系统时才读系统深夜模式状态 */
-    @Composable
-    private fun appIsDark(): Boolean = when (themeMode) {
-        "light" -> false
-        "dark" -> true
-        else -> isSystemInDarkTheme()
-    }
+    }    // ====================================================================
+    //  界面层（安卓系统 View + XML，替代 v113 的 Compose）
+    //  原则与 Compose 版一致：界面是「状态的函数」——任何状态字段被赋值都会触发
+    //  renderNow()，由它把全部状态重新刷到控件上；动画（翻页、底栏收放）另行驱动。
+    // ====================================================================
 
     private fun themeLabel(mode: String): String = when (mode) {
         "light" -> "白色"
@@ -721,424 +653,704 @@ class MainActivity : ComponentActivity() {
         else -> "跟随系统"
     }
 
-    @Composable
-    private fun Home() {
-        val dark = appIsDark()
-        val bg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
-        val fg = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
-        val card = if (dark) Color(0xFF141414) else Color(0xFFF5F5F5)
-        val sub = if (dark) Color(0xFF8A8A8A) else Color(0xFF6E6E6E)
-        val btnBg = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
-        val btnFg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
-        var page by remember { mutableIntStateOf(0) }
-        // 页面切换动画（0.25 秒）：三个页面始终都在（DSH 网页不被销毁），但不是固定长条——
-        // 移动用 graphicsLayer 位移：页面内容只画一次，之后只移动图层，不每帧重排重画（防卡顿）
-        // 每次切换只动两页：旧页滑向一侧，新页从另一侧滑入；第三页原地留在屏幕外，
-        // 这样首页↔设置直接相邻切换，中间不会露出 DSH 页
-        val pageDensity = LocalDensity.current
-        val pageStripW = LocalConfiguration.current.screenWidthDp
-        val pageWpx = with(pageDensity) { pageStripW.dp.toPx() }
-        val pageX = remember { List(3) { Animatable(it * pageWpx) } }          // 各页横向偏移（px），初始按序号排在右侧屏幕外
-        // 每次点击都按三个页面的「实际位置」重新安排，不依赖「上一次切到哪」的记录——
-        // 快速连点时某次切换可能还没执行就被下一次点击取消，靠记录会漏掉停在半路的页面
-        LaunchedEffect(page) {
-            // 旧页 = 除新页外离屏幕最近的一页（三页都在屏幕外时结果不影响画面）
-            val a = (0..2).filter { it != page }.minByOrNull { kotlin.math.abs(pageX[it].value) }!!
-            val dir = if (page > a) 1f else -1f                                  // 新页从哪侧来
-            val from = pageX[page].value
-            // 新页不在来向一侧（或在更远处）→ 先瞬移到屏幕外（看不见，无感）
-            if (from * dir < 0f || kotlin.math.abs(from) > pageWpx) pageX[page].snapTo(dir * pageWpx)
-            coroutineScope {
-                for (p in 0..2) {
-                    val pos = pageX[p].value
-                    val target = when {
-                        p == page -> 0f
-                        p == a && kotlin.math.abs(pos) < pageWpx -> -dir * pageWpx       // 正在离场的旧页
-                        kotlin.math.abs(pos) >= pageWpx -> pos                            // 已在屏幕外：原地不动
-                        else -> if (pos < 0f) -pageWpx else pageWpx                      // 被打断停在屏幕内的页：就近退出
-                    }
-                    if (target != pos) launch { pageX[p].animateTo(target, tween(250, easing = FastOutSlowInEasing)) }
-                }
-            }
-        }
-        val ctx = LocalContext.current
+    private fun <T> render(initial: T) = Rendered(this, initial)
 
-        // 引擎启动成功自动进 DSH 页（受设置开关控制）；引擎退出后从 DSH 页回落首页
-        LaunchedEffect(uiState, engineUrl, autoEnter) {
-            if (uiState == UiState.Running && engineUrl != null) {
-                if (autoEnter) page = 1
-            } else if (page == 1) {
-                page = 0
-            }
-        }
+    /** 主题配色（与 v113 逐色一致） */
+    private class Pal(dark: Boolean) {
+        val bg = if (dark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        val fg = if (dark) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+        val card = if (dark) 0xFF141414.toInt() else 0xFFF5F5F5.toInt()
+        val sub = if (dark) 0xFF8A8A8A.toInt() else 0xFF6E6E6E.toInt()
+        val btnBg = if (dark) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+        val btnFg = if (dark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        val ringBg = if (dark) 0xFF26282C.toInt() else 0xFFE3E3E3.toInt()
+        val capsule = if (dark) 0xF217181B.toInt() else 0xF2F2F2F2.toInt()
+        val track = if (dark) 0xFF39393D.toInt() else 0xFFD1D1D6.toInt()
+        val dark = dark
+    }
 
-        // 下载页点「下载」后跳回首页：圆环以 Installing 态展示下载进度
-        LaunchedEffect(jumpToHome) {
-            if (jumpToHome > 0) page = 0
-        }
-
-        // 底栏收起状态（提前到这里声明：网页层要用它决定底部留白）
-        var barShrunk by remember { mutableStateOf(false) }
-        var barHidden by remember { mutableStateOf(false) }
-        Box(Modifier.fillMaxSize().background(bg)) {
-        // DSH WebView 常驻层：不随页签切换销毁重建（切走仅隐藏，回来原样恢复，
-        // 避免 WebUI 每次进入都重载刷新）。层随引擎生命周期存在。
-        if (uiState == UiState.Running && engineUrl != null) {
-            Box(Modifier.fillMaxSize().graphicsLayer { translationX = pageX[1].value }) { WebScreen(engineUrl!!) }
-        }
-        // 设置页：整页常驻不重建，子页位置原样保留（与首页、DSH 页行为一致）
-        Box(Modifier.fillMaxSize().graphicsLayer { translationX = pageX[2].value }) { SettingsPage(dark, jumpToHome) }
-        // 首页
-        Box(Modifier.fillMaxSize().graphicsLayer { translationX = pageX[0].value }) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(bg)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(20.dp)
-                .padding(bottom = 96.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Spacer(Modifier.height(10.dp))
-            // 标题：顶部水平居中、加粗、离顶部留一点间距
-            Text("首页", color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            // 环+按钮组整体偏上：标题下方间距明显但不突兀
-            Spacer(Modifier.height(26.dp))
-
-            val ringBg = if (dark) Color(0xFF26282C) else Color(0xFFE3E3E3)
-            val okColor = Color(0xFF61AB83)
-            val badColor = Color(0xFFE0524D)
-            val runColor = Color(0xFF5C7C99)
-
-            // 环心主文本 / 副文本（安装中为灰色小字百分比）/ 环颜色
-            val ringLabel = when (uiState) {
-                UiState.NotInstalled -> if (pendingInstall) "未完成" else "未安装"
-                UiState.Installing -> "安装中"
-                UiState.Starting -> "启动中"
-                UiState.Running -> "运行中"
-                else -> if (lastError != null) "异常" else "未启动"
-            }
-            val ringSub: String? = if (uiState == UiState.Installing) "${(progress * 100).toInt()}%" else null
-            val ringColor = when (uiState) {
-                UiState.NotInstalled -> ringBg
-                UiState.Installing -> runColor
-                UiState.Starting, UiState.Running -> okColor
-                else -> if (lastError != null) badColor else okColor
-            }
-
-            // 状态圆环：120dp，环厚 10dp
-            val spin = rememberInfiniteTransition(label = "spin").animateFloat(
-                initialValue = 0f,
-                targetValue = 360f,
-                animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
-                label = "spinAngle",
-            )
-            Box(contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(120.dp)) {
-                    val strokeW = 10.dp.toPx()
-                    val topLeft = Offset(strokeW / 2, strokeW / 2)
-                    val arcSize = Size(size.width - strokeW, size.height - strokeW)
-                    // 底环
-                    drawArc(
-                        ringBg, 0f, 360f, false, topLeft, arcSize,
-                        style = Stroke(strokeW, cap = StrokeCap.Round),
-                    )
-                    when {
-                        // 安装中：弧随真实进度填充
-                        uiState == UiState.Installing -> drawArc(
-                            ringColor, -90f, 360f * progress.coerceIn(0f, 1f), false, topLeft, arcSize,
-                            style = Stroke(strokeW, cap = StrokeCap.Round),
-                        )
-                        // 启动中：旋转弧
-                        uiState == UiState.Starting -> rotate(spin.value) {
-                            drawArc(
-                                okColor, -90f, 90f, false, topLeft, arcSize,
-                                style = Stroke(strokeW, cap = StrokeCap.Round),
-                            )
-                        }
-                        // 其余静态色环（未安装为空灰环）
-                        uiState != UiState.NotInstalled -> drawArc(
-                            ringColor, 0f, 360f, false, topLeft, arcSize,
-                            style = Stroke(strokeW, cap = StrokeCap.Round),
-                        )
-                    }
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(ringLabel, color = fg, fontSize = 15.sp)
-                    if (ringSub != null) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(ringSub, color = sub, fontSize = 12.sp)
-                    }
-                }
-            }
-
-            // 安装中：环下一行阶段文字——百分比只说走到哪，这行说现在在干什么
-            if (uiState == UiState.Installing) {
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    stage,
-                    color = sub,
-                    fontSize = 12.sp,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth(0.86f),
-                )
-            }
-
-            // 异常时环下一句人话提示，点击看完整报错链路
-            if (lastError != null && uiState != UiState.Installing && uiState != UiState.Starting) {
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    lastError!!,
-                    color = sub,
-                    fontSize = 12.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth(0.86f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { showErrDialog = true },
-                )
-            }
-
-            Spacer(Modifier.height(22.dp))
-
-            val primary: Pair<String, () -> Unit> = when (uiState) {
-                UiState.NotInstalled -> (if (pendingInstall) "继续安装运行时" else "安装运行时") to { installRuntime() }
-                UiState.IdleReady -> "启动引擎" to { startEngine() }
-                UiState.Running -> "关闭引擎" to { stopEngine() }
-                UiState.Installing -> "安装运行时" to { }
-                UiState.Starting -> "启动引擎" to { }
-            }
-            Button(
-                onClick = { primary.second() },
-                enabled = uiState != UiState.Installing && uiState != UiState.Starting,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = btnBg,
-                    contentColor = btnFg,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth(2f / 3f)
-            ) {
-                Text(primary.first, fontSize = 15.sp)
-            }
-        }
-        pendingBundleUpgrade?.let { sel ->
-            AlertDialog(
-                containerColor = bg,
-                titleContentColor = fg,
-                textContentColor = fg,
-                onDismissRequest = { pendingBundleUpgrade = null },
-                title = { Text("运行时需要更新") },
-                text = {
-                    Text(
-                        "版本清单里的 Node 运行时（${sel.nodeVersion}）和手机上已安装的不是同一份。\n\n" +
-                            "更新只替换 Node 和原生模块，下载约 ${sel.bundleSize / 1024 / 1024} MB；" +
-                            "DSH 内核、账号和工作区文件都不会动。下载完成后会先核对文件，核对通过才安装。\n\n现在更新吗？"
-                    )
-                },
-                confirmButton = {
-                    Row {
-                        TextButton(onClick = { pendingBundleUpgrade = null }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("稍后") }
-                        TextButton(onClick = { pendingBundleUpgrade = null; upgradeRuntime() }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("更新") }
-                    }
-                },
-            )
-        }
-        if (showErrDialog && lastError != null) {
-            AlertDialog(
-                containerColor = bg,
-                titleContentColor = fg,
-                textContentColor = fg,
-                onDismissRequest = { showErrDialog = false },
-                confirmButton = {
-                    Row {
-                        TextButton(onClick = { copyToClipboard(ctx, "报错链路", lastError ?: "") }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("复制") }
-                        TextButton(onClick = { showErrDialog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("关闭") }
-                    }
-                },
-                title = { Text("报错链路") },
-                text = {
-                    Text(
-                        lastError!!,
-                        fontSize = 11.sp,
-                        modifier = Modifier.verticalScroll(rememberScrollState()).height(340.dp),
-                    )
-                },
-            )
-        }
-        }
-
-        // 底部导航：胶囊容器居中，四按钮等距，左右间隔严格对称（zIndex 压过常驻 WebView 层）
-        // 隐藏底栏动效分两段：① 两侧向内收拢，在中间收成圆环 ② 圆环向左滑动停靠；点圆环反向恢复
-        var barFullW by remember { mutableStateOf(0) }   // 未收起时的自然宽度（px）
-        var barH by remember { mutableStateOf(0) }        // 容器高度（px），圆环直径取它
-        // 两段动效用可取消的任务接力：动画中途点击不会被旧的延时覆盖掉
-        val barScope = rememberCoroutineScope()
-        var barJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-        fun hideBar() {
-            if (barShrunk) return
-            barShrunk = true
-            barJob?.cancel()
-            barJob = barScope.launch { delay(250); barHidden = true }          // 阶段一收拢完成 → 阶段二左移
-        }
-        fun showBar() {
-            if (!barShrunk) return
-            barJob?.cancel()
-            barHidden = false                                                    // 先滑回中间
-            barJob = barScope.launch { delay(250); barShrunk = false }          // 再展开
-        }
-        // 进入 DSH 页自动收起底栏（网页铺满）；离开 DSH 页自动展开
-        LaunchedEffect(page) {
-            if (page == 1) hideBar() else showBar()
-        }
-        val screenW = LocalConfiguration.current.screenWidthDp
-        val density = LocalDensity.current
-        val ringDp = with(density) { barH.toDp() }
-        val capsule = if (dark) Color(0xF217181B) else Color(0xF2F2F2F2)
-        // 宽度动画：只在量到自然宽度之后才启用，起始值直接取满宽（避免从 0 起播）；
-        // 自然宽度只在第一次测量时记录一次，否则「约束后的宽度」会被反复当成自然宽度，越量越窄
-        val wMod = if (barFullW > 0) {
-            val barW by animateDpAsState(
-                targetValue = if (barShrunk) ringDp else with(density) { barFullW.toDp() },
-                animationSpec = tween(250, easing = FastOutSlowInEasing),
-                label = "barW",
-            )
-            Modifier.width(barW)
-        } else Modifier
-        val slideX by animateDpAsState(
-            targetValue = if (barHidden) ((screenW / 2) - 20 - (ringDp.value / 2)).dp else 0.dp,   // 收起后停在右下角
-            animationSpec = tween(250, easing = FastOutSlowInEasing),
-            label = "slideX",
-        )
-        val barBg by animateColorAsState(if (barShrunk) bg else capsule, tween(250), label = "barBg")
-        // 淡入淡出互相错开：收起时按钮先退、三条杠后进；展开时三条杠先退、按钮后进，二者不同屏
-        val itemsA by animateFloatAsState(
-            if (barShrunk) 0f else 1f,
-            tween(120, delayMillis = if (barShrunk) 0 else 110),
-            label = "itemsA",
-        )
-        val ringA by animateFloatAsState(
-            if (barShrunk) 1f else 0f,
-            tween(100, delayMillis = if (barShrunk) 150 else 0),
-            label = "ringA",
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .zIndex(2f)
-                .navigationBarsPadding()
-                .padding(bottom = 12.dp)
-                .graphicsLayer { translationX = slideX.toPx() }
-                .onSizeChanged { if (barFullW == 0 && it.width > 0) { barFullW = it.width; barH = it.height } }
-                .then(wMod)
-                .clipToBounds()
-                .background(barBg, RoundedCornerShape(999.dp))
-                .border(1.dp, if (barShrunk) sub else Color.Transparent, RoundedCornerShape(999.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Row(
-                modifier = Modifier
-                    .let { if (barFullW > 0) it.requiredWidth(with(density) { barFullW.toDp() }) else it }
-                    .alpha(itemsA)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-            NavItem(0, "首页", NavIcon.Home, page == 0 && !barShrunk, dark) { p ->
-                if (!barShrunk) page = p
-            }
-            NavItem(1, "DSH", NavIcon.Term, page == 1 && !barShrunk, dark) { p ->
-                if (barShrunk) return@NavItem
-                if (uiState != UiState.Running || engineUrl == null) {
-                    android.widget.Toast.makeText(ctx, "引擎未启动 · 请先在首页启动", android.widget.Toast.LENGTH_SHORT).show()
-                } else {
-                    page = p
-                }
-            }
-            NavItem(2, "设置", NavIcon.Tune, page == 2 && !barShrunk, dark) { p ->
-                if (!barShrunk) page = p
-            }
-            NavItem(3, "隐藏底栏", NavIcon.Hide, false, dark) { _ ->
-                hideBar()
-            }
-            }
-            // 收起后原按钮仍留在原位会抢点击（透明≠不可点），盖一层全尺寸点击层把点击交给圆环
-            if (barShrunk) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .clickable { showBar() },
-                )
-            }
-            // 圆环里的图标：三条横线，收拢完成后出现
-            Canvas(Modifier.size(18.dp).alpha(ringA)) {
-                val w = size.width
-                val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(fg, Offset(0f, w * 0.2f), Offset(w, w * 0.2f), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                drawLine(fg, Offset(0f, w * 0.5f), Offset(w, w * 0.5f), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                drawLine(fg, Offset(0f, w * 0.8f), Offset(w, w * 0.8f), strokeWidth = stroke.width, cap = StrokeCap.Round)
-            }
-        }
+    /** 状态字段委托：赋值即在主线程触发一次全量刷新（后台线程赋值则投递到主线程） */
+    private class Rendered<T>(private val act: MainActivity, initial: T) : kotlin.properties.ReadWriteProperty<Any?, T> {
+        private var v = initial
+        override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): T = v
+        override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: T) {
+            v = value
+            act.requestRender()
         }
     }
 
-    private enum class NavIcon { Home, Term, Tune, Hide }
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
-    // ===== 设置页：极简黑白分组骨架，功能只放当前真实可用的 =====
+    private fun requestRender() {
+        if (Looper.myLooper() == Looper.getMainLooper()) renderNow() else mainHandler.post { renderNow() }
+    }
 
-    @Composable
-    private fun SettingsPage(dark: Boolean, closeTick: Int) {
-        val ctx = LocalContext.current
-        val bg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
-        val fg = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
-        val sub = if (dark) Color(0xFF8A8A8A) else Color(0xFF6E6E6E)
+    /** 当前是否深色：白色/黑色由设置直接决定，跟随系统时才读系统深夜模式状态 */
+    private fun appIsDark(): Boolean = when (themeMode) {
+        "light" -> false
+        "dark" -> true
+        else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    }
 
-        val prefs = remember { ctx.getSharedPreferences("dsh_settings", MODE_PRIVATE) }
-        var showReinstallDialog by remember { mutableStateOf(false) }
-        var showClearCredDialog by remember { mutableStateOf(false) }
-        var showThemeDialog by remember { mutableStateOf(false) }
-        var showLogDialog by remember { mutableStateOf(false) }
-        // 二级页面：null = 设置首页（各入口），否则为当前分类名；sectionBack = 返回键要回到的上一层
-        var section by remember { mutableStateOf<String?>(null) }
-        var sectionBack by remember { mutableStateOf<String?>(null) }
-        // closeTick 变化 = 外部请求收起子页（下载页点「下载」后跳回首页，设置页退回根页等用户回来）
-        LaunchedEffect(closeTick) {
-            if (closeTick > 0) {
-                section = null
-                sectionBack = null
+    private fun dp(v: Float): Int = (v * resources.displayMetrics.density).toInt()
+    private fun dp(v: Int): Int = dp(v.toFloat())
+    private fun dpF(v: Float): Float = v * resources.displayMetrics.density
+    private fun argb(alpha: Float, color: Int) = (color and 0x00FFFFFF) or ((alpha * 255).toInt() shl 24)
+
+    /** 圆角矩形背景（可带描边） */
+    private fun rounded(color: Int, radiusDp: Float, strokeColor: Int = 0, strokeWidthDp: Float = 0f): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dpF(radiusDp)
+            if (strokeWidthDp > 0f) setStroke(dp(strokeWidthDp).coerceAtLeast(1), strokeColor)
+        }
+
+    private fun space(h: Float): View = View(this).apply { layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(h)) }
+
+    private fun text(s: String, sp: Float, color: Int, bold: Boolean = false): TextView = TextView(this).apply {
+        text = s; textSize = sp; setTextColor(color)
+        if (bold) typeface = Typeface.DEFAULT_BOLD
+    }
+
+    // ---- 控件引用 ----
+    private lateinit var root: FrameLayout
+    private lateinit var webFrame: FrameLayout
+    private lateinit var settingsScroll: ScrollView
+    private lateinit var settingsRoot: LinearLayout
+    private lateinit var homeRoot: LinearLayout
+    private lateinit var homeTitle: TextView
+    private lateinit var ring: StatusRingView
+    private lateinit var ringLabel: TextView
+    private lateinit var ringSub: TextView
+    private lateinit var stageText: TextView
+    private lateinit var errorText: TextView
+    private lateinit var primaryBtn: TextView
+    private lateinit var navBar: FrameLayout
+    private lateinit var navItems: LinearLayout
+    private lateinit var navCover: View
+    private lateinit var navBurger: IconView
+    private val navSlots = ArrayList<Pair<LinearLayout, Pair<IconView, TextView>>>()
+
+    // ---- 页面与底栏的动画状态 ----
+    private val pages = ArrayList<View>()                  // [首页, 网页, 设置]
+    private var screenWpx = 0
+    private var pageAnim: ArrayList<ViewPropertyAnimator>? = null
+    private var barFullW = 0
+    private var barH = 0
+    private var barShrunk = false
+    private var barHidden = false
+    private var barJob: kotlinx.coroutines.Job? = null
+    private var barBgDrawable: GradientDrawable? = null
+    private val fastSlow by lazy { PathInterpolator(0.4f, 0f, 0.2f, 1f) }
+    private var lastPage = -1
+    private var pageInit = false
+
+    // ---- 设置页状态（v113 中为 remember 状态，这里同为字段） ----
+    private var section: String? = null
+    private var sectionBack: String? = null
+    private var lastSection: String? = null
+    private var lastCloseTick = 0
+    private var logTitle = ""
+    private var logBody = ""
+    private var logFiles: List<File> = emptyList()
+    private var logLive = false
+    private var logJob: kotlinx.coroutines.Job? = null
+    private var pendingDowngrade: String? = null
+    private var versionPicker by render<String?>(null)
+    private val dialogs = HashMap<String, AlertDialog>()
+    private var rtKey = ""
+    private var probeKey = ""
+    private var autoKey = ""
+    private var lastJump = 0
+    private var rtVersions by render<RuntimeInstaller.LocalVersions?>(null)
+
+    // ---- 网页层 ----
+    private var webView: WebView? = null
+    private var webUrl: String? = null
+    private var webRecreate = 0
+    private val consoleErrors = ArrayList<String>()
+
+    // ---- 其余界面状态 ----
+    private var showReinstallDialog by render(false)
+    private var showClearCredDialog by render(false)
+    private var showThemeDialog by render(false)
+    private var showLogDialog by render(false)
+    private var showDowngradeDialog by render(false)
+    private var page by render(0)
+
+    private val backCallback = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = closeSection()
+    }
+
+    private fun bindViews() {
+        root = findViewById(R.id.root)
+        webFrame = findViewById(R.id.web_frame)
+        settingsScroll = findViewById(R.id.settings_scroll)
+        settingsRoot = findViewById(R.id.settings_root)
+        homeRoot = findViewById(R.id.home_root)
+        homeTitle = findViewById(R.id.home_title)
+        ring = findViewById(R.id.ring)
+        ringLabel = findViewById(R.id.ring_label)
+        ringSub = findViewById(R.id.ring_sub)
+        stageText = findViewById(R.id.stage_text)
+        errorText = findViewById(R.id.error_text)
+        primaryBtn = findViewById(R.id.primary_btn)
+        navBar = findViewById(R.id.nav_bar)
+        navItems = findViewById(R.id.nav_items)
+        navCover = findViewById(R.id.nav_cover)
+        navBurger = findViewById(R.id.nav_burger)
+        pages.add(homeRoot); pages.add(webFrame); pages.add(settingsScroll)
+        listOf(R.id.nav_home, R.id.nav_dsh, R.id.nav_settings, R.id.nav_hide).forEach { id ->
+            val box = findViewById<LinearLayout>(id)
+            navSlots.add(box to (box.getChildAt(0) as IconView to box.getChildAt(1) as TextView))
+        }
+    }
+
+    private fun setupViews() {
+        val kinds = listOf(IconView.Kind.Home, IconView.Kind.Term, IconView.Kind.Tune, IconView.Kind.Hide)
+        navSlots.forEachIndexed { i, (box, pair) ->
+            pair.first.kind = kinds[i]
+            box.background = rounded(0, 999f)
+            box.setOnClickListener {
+                when (i) {
+                    0 -> if (!barShrunk) page = 0
+                    1 -> {
+                        if (barShrunk) return@setOnClickListener
+                        if (uiState != UiState.Running || engineUrl == null) {
+                            Toast.makeText(this, "引擎未启动 · 请先在首页启动", Toast.LENGTH_SHORT).show()
+                        } else page = 1
+                    }
+                    2 -> if (!barShrunk) page = 2
+                    3 -> hideBar()
+                }
             }
         }
-        fun openSection(name: String, back: String? = null) {
-            sectionBack = back
-            section = name
+        navBurger.kind = IconView.Kind.Burger
+        navCover.setOnClickListener { showBar() }
+        barBgDrawable = rounded(0, 999f)
+        navBar.background = barBgDrawable
+        navBar.clipToOutline = true
+        errorText.setOnClickListener { showErrDialog = true }
+        primaryBtn.setOnClickListener {
+            when (uiState) {
+                UiState.NotInstalled -> installRuntime()
+                UiState.IdleReady -> startEngine()
+                UiState.Running -> stopEngine()
+                else -> {}
+            }
         }
-        // 返回上一层，同时把「上一层是谁」清掉：回退后的页面若自己没有上一层，下次返回就该回设置首页
-        // （v96 及之前没清，从「下载源与版本」回到「运行时」后再按返回会原地不动）
-        fun closeSection() {
-            section = sectionBack
-            sectionBack = null
+        // 主按钮宽度占屏幕三分之二；环下文字最宽 86%
+        root.post {
+            val w = root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+            screenWpx = w
+            primaryBtn.layoutParams = primaryBtn.layoutParams.apply { width = (w * 2f / 3f).toInt() }
+            for (v in listOf<View>(stageText, errorText)) v.layoutParams = v.layoutParams.apply { width = (w * 0.86f).toInt() }
         }
-        BackHandler(enabled = section != null) { closeSection() }
-        var logTitle by remember { mutableStateOf("") }
-        var logBody by remember { mutableStateOf("") }
-        var logFiles by remember { mutableStateOf<List<File>>(emptyList()) }
-        var logLive by remember { mutableStateOf(false) }
-        // 下载源与版本页：选了比已安装更旧的 DSH 版本时先确认卸载
-        var showDowngradeDialog by remember { mutableStateOf(false) }
-        var pendingDowngrade by remember { mutableStateOf<String?>(null) }
+        // 首次量到自然宽度后固定下来：之后收放只改容器宽度，不重新挤压内容
+        navBar.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (barFullW == 0 && navItems.width > 0 && !barShrunk) {
+                barFullW = navItems.width
+                barH = v.height
+                navItems.layoutParams = navItems.layoutParams.apply { width = barFullW }
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, backCallback)
+    }
 
-        // 运行时版本：从手机上实际装的二进制/文件现读（后台读取，读的过程中先显示占位）。
-        // 以"是否已有可用运行时"为重新读取的触发点：在本页卸载/安装完成后立即刷新，
-        // 不必退出设置页再进；启动/停止引擎不触发重读
+    // ================= 全量刷新 =================
+
+    private var rendering = false
+    private var rerender = false
+
+    private fun renderNow() {
+        if (!::root.isInitialized) return
+        if (rendering) { rerender = true; return }
+        rendering = true
+        try { renderOnce() } finally { rendering = false }
+        if (rerender) { rerender = false; renderNow() }
+    }
+
+    private fun renderOnce() {
+        val pal = Pal(appIsDark())
+        applyWindowBars(pal)
+        root.setBackgroundColor(pal.bg)
+        renderHome(pal)
+        renderWeb()
+        renderSettings(pal)
+        renderDialogs(pal)
+        // 页面切换放在最后：首次进入 DSH 页时网页层已经建好
+        renderPages()
+        renderNav(pal)
+    }
+
+    /** 系统栏与页面同色；浅色主题下状态栏/导航栏图标用深色 */
+    private fun applyWindowBars(pal: Pal) {
+        window.statusBarColor = pal.bg
+        window.navigationBarColor = pal.bg
+        val mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        val flags = window.decorView.systemUiVisibility and mask.inv()
+        window.decorView.systemUiVisibility = if (pal.dark) flags else flags or mask
+    }
+
+    // ================= 首页 =================
+
+    private fun renderHome(pal: Pal) {
+        homeRoot.setBackgroundColor(pal.bg)
+        homeTitle.setTextColor(pal.fg)
+        val okColor = 0xFF61AB83.toInt()
+        val badColor = 0xFFE0524D.toInt()
+        val runColor = 0xFF5C7C99.toInt()
+        val label = when (uiState) {
+            UiState.NotInstalled -> if (pendingInstall) "未完成" else "未安装"
+            UiState.Installing -> "安装中"
+            UiState.Starting -> "启动中"
+            UiState.Running -> "运行中"
+            else -> if (lastError != null) "异常" else "未启动"
+        }
+        ringLabel.text = label
+        ringLabel.setTextColor(pal.fg)
+        if (uiState == UiState.Installing) {
+            ringSub.visibility = View.VISIBLE
+            ringSub.text = "${(progress * 100).toInt()}%"
+        } else ringSub.visibility = View.GONE
+        ringSub.setTextColor(pal.sub)
+        ring.trackColor = pal.ringBg
+        ring.progress = progress
+        ring.mode = when (uiState) {
+            UiState.NotInstalled -> StatusRingView.Mode.Empty
+            UiState.Installing -> StatusRingView.Mode.Progress
+            UiState.Starting -> StatusRingView.Mode.Spin
+            else -> StatusRingView.Mode.Full
+        }
+        ring.ringColor = when (uiState) {
+            UiState.NotInstalled -> pal.ringBg
+            UiState.Installing -> runColor
+            UiState.Starting, UiState.Running -> okColor
+            else -> if (lastError != null) badColor else okColor
+        }
+
+        if (uiState == UiState.Installing) {
+            stageText.visibility = View.VISIBLE
+            stageText.text = stage
+            stageText.setTextColor(pal.sub)
+        } else stageText.visibility = View.GONE
+
+        val showErr = lastError != null && uiState != UiState.Installing && uiState != UiState.Starting
+        if (showErr) {
+            errorText.visibility = View.VISIBLE
+            errorText.text = lastError
+            errorText.setTextColor(pal.sub)
+        } else errorText.visibility = View.GONE
+
+        val (btnText, enabled) = when (uiState) {
+            UiState.NotInstalled -> (if (pendingInstall) "继续安装运行时" else "安装运行时") to true
+            UiState.IdleReady -> "启动引擎" to true
+            UiState.Running -> "关闭引擎" to true
+            UiState.Installing -> "安装运行时" to false
+            UiState.Starting -> "启动引擎" to false
+        }
+        primaryBtn.text = btnText
+        primaryBtn.isEnabled = enabled
+        primaryBtn.background = rounded(if (enabled) pal.btnBg else argb(0.12f, pal.fg), 999f)
+        primaryBtn.setTextColor(if (enabled) pal.btnFg else argb(0.38f, pal.fg))
+    }
+
+    // ================= 页面切换（与 v113 同一套调度：按三页实际位置安排，每次只动两页） =================
+
+    private fun renderPages() {
+        // 引擎启动成功自动进 DSH 页（受设置开关控制）；引擎退出后从 DSH 页回落首页
+        val k = "$uiState|$engineUrl|$autoEnter"
+        if (k != autoKey) {
+            autoKey = k
+            if (uiState == UiState.Running && engineUrl != null) {
+                if (autoEnter) page = 1
+            } else if (page == 1) page = 0
+        }
+        // 下载页点「下载」后跳回首页
+        if (jumpToHome != lastJump) {
+            lastJump = jumpToHome
+            if (jumpToHome > 0) page = 0
+        }
+        if (screenWpx == 0) screenWpx = root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val w = screenWpx.toFloat()
+        if (w <= 0f) return
+        if (!pageInit) {
+            // 首次：三页按序号排到右侧屏幕外，首页在屏内
+            pageInit = true
+            for (i in 0..2) pages[i].translationX = i * w
+        }
+        // 位置一律读「页面此刻实际在哪」（动画进行中就是中途位置），与 v113 的 Animatable.value 同义；
+        // 曾经用「目标位置」记账，刷新打断动画后会把页面错当成已到位，结果不再补动画（自动进 DSH 页失灵的根因）
+        pageAnim?.forEach { it.cancel() }
+        val anims = ArrayList<ViewPropertyAnimator>()
+        fun pos(p: Int): Float {
+            val x = pages[p].translationX
+            return if (x.isNaN()) 0f else x
+        }
+        val a = (0..2).filter { it != page }.minByOrNull { kotlin.math.abs(pos(it)) }!!
+        val dir = if (page > a) 1f else -1f
+        val from = pos(page)
+        // 新页不在来向一侧（或在更远处）→ 先瞬移到屏幕外（看不见，无感）
+        if (from * dir < 0f || kotlin.math.abs(from) > w) pages[page].translationX = dir * w
+        for (p in 0..2) {
+            val cur = pos(p)
+            val target = when {
+                p == page -> 0f
+                p == a && kotlin.math.abs(cur) < w -> -dir * w       // 正在离场的旧页
+                kotlin.math.abs(cur) >= w -> cur                      // 已在屏幕外：原地不动
+                else -> if (cur < 0f) -w else w                       // 被打断停在屏幕内的页：就近退出
+            }
+            if (target != cur) anims.add(pages[p].animate().translationX(target).setDuration(250).setInterpolator(fastSlow))
+        }
+        pageAnim = anims
+        // 进入 DSH 页自动收起底栏；离开自动展开
+        if (page != lastPage) {
+            lastPage = page
+            if (page == 1) hideBar() else showBar()
+        }
+    }
+
+    // ================= 底部导航：收起两段（收拢成圆环 → 滑到右下角），展开反向 =================
+
+    private fun hideBar() {
+        if (barShrunk) return
+        barShrunk = true
+        barJob?.cancel()
+        animateBarWidth(barFullW, barH)
+        navItems.animate().alpha(0f).setDuration(120).setInterpolator(fastSlow)
+        navBurger.animate().alpha(1f).setDuration(100).setStartDelay(150).setInterpolator(fastSlow)
+        val pal = Pal(appIsDark())
+        animateBarColor(pal.bg)
+        barBgDrawable?.setStroke(dp(1f), pal.sub)
+        // 点击层固定为底栏原始尺寸：不能用 match_parent，那会把收起后的底栏撑到整屏高
+        navCover.layoutParams = navCover.layoutParams.apply { width = barFullW; height = barH }
+        navCover.visibility = View.VISIBLE
+        navCover.isClickable = false   // 收拢期间先不接点击，滑到位后可点开
+        barJob = lifecycleScope.launch {
+            delay(250)
+            barHidden = true
+            navCover.isClickable = true
+            navBar.animate().translationX(screenWpx / 2f - dpF(20f) - barH / 2f).setDuration(250).setInterpolator(fastSlow)
+        }
+        renderNav(pal)
+    }
+
+    private fun showBar() {
+        if (!barShrunk) return
+        barJob?.cancel()
+        barHidden = false
+        navCover.isClickable = false
+        navBar.animate().translationX(0f).setDuration(250).setInterpolator(fastSlow)
+        barJob = lifecycleScope.launch {
+            delay(250)
+            barShrunk = false
+            animateBarWidth(barH, barFullW)
+            navItems.animate().alpha(1f).setDuration(120).setStartDelay(110).setInterpolator(fastSlow)
+            navBurger.animate().alpha(0f).setDuration(100).setInterpolator(fastSlow)
+            val pal = Pal(appIsDark())
+            animateBarColor(pal.capsule)
+            barBgDrawable?.setStroke(0, 0)
+            navCover.visibility = View.GONE
+            renderNav(pal)
+        }
+    }
+
+    private fun animateBarWidth(from: Int, to: Int) {
+        if (from <= 0 || to <= 0) return
+        ValueAnimator.ofInt(from, to).apply {
+            duration = 250
+            interpolator = fastSlow
+            addUpdateListener {
+                navBar.layoutParams = navBar.layoutParams.apply { width = it.animatedValue as Int }
+            }
+            start()
+        }
+    }
+
+    private fun animateBarColor(to: Int) {
+        val from = barBgDrawable?.color?.defaultColor ?: to
+        if (from == to) { barBgDrawable?.setColor(to); return }
+        ValueAnimator.ofInt(from, to).apply {
+            duration = 250
+            interpolator = fastSlow
+            setEvaluator(ArgbEvaluator())
+            addUpdateListener { barBgDrawable?.setColor(it.animatedValue as Int) }
+            start()
+        }
+    }
+
+    private fun renderNav(pal: Pal) {
+        val labels = listOf("首页", "DSH", "设置", "隐藏底栏")
+        navSlots.forEachIndexed { i, (box, pair) ->
+            val selected = page == i && !barShrunk
+            val selBg = if (pal.dark) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+            val selFg = if (pal.dark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+            box.background = rounded(if (selected) selBg else 0, 999f)
+            pair.first.color = if (selected) selFg else pal.sub
+            pair.second.text = labels[i]
+            pair.second.setTextColor(if (selected) selFg else pal.sub)
+        }
+        navBurger.color = pal.fg
+        if (!barShrunk) {
+            barBgDrawable?.setColor(pal.capsule)
+            barBgDrawable?.setStroke(0, 0)
+        }
+    }
+
+    // ================= 网页层：引擎运行时常驻，切走只隐藏不销毁 =================
+
+    private fun renderWeb() {
+        val url = engineUrl
+        if (uiState == UiState.Running && url != null) {
+            if (webView == null || webUrl != url) createWebView(url)
+            // 每个目标地址只主动加载一次（加载后由页面自己导航）。
+            // v113 用「当前地址是否以目标地址开头」判断，页面一改写地址（去掉 token、路由变化）就会被判成未加载
+            // 而反复重载；这里改为按「是否已对这个地址发起过加载」判断，切回 DSH 页不再刷新
+            val wv = webView ?: return
+            if (webLoadedFor != url && wv.height > 0) loadWebTarget(wv, url)
+        } else if (webView != null) {
+            webFrame.removeAllViews()
+            runCatching { webView?.destroy() }
+            webView = null
+            webUrl = null
+            webLoadedFor = null
+            webRecreate = 0
+        }
+    }
+
+    private var webLoadedFor: String? = null
+
+    /** 对目标地址发起一次加载并记账（预热与兜底两条路径共用，保证只加载一次） */
+    private fun loadWebTarget(w: WebView, target: String) {
+        if (webLoadedFor == target) return
+        webLoadedFor = target
+        w.loadUrl(target)
+    }
+
+    /** 布局坏道自愈：整个销毁重建 WebView 并重载（上限 2 次） */
+    private fun recreateWebView() {
+        val url = webUrl ?: return
+        webFrame.removeAllViews()
+        runCatching { webView?.destroy() }
+        webView = null
+        webLoadedFor = null   // 新建的 WebView 要重新加载一次
+        createWebView(url)
+    }
+
+    private fun createWebView(url: String) {
+        webUrl = url
+        val ctx: android.content.Context = this
+        // WebView 直接铺满网页层（底栏层级更高，展开时盖在网页上）
+        val wv = WebView(ctx)
+        webFrame.addView(wv, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        webView = wv
+        wv.settings.javaScriptEnabled = true
+        wv.settings.domStorageEnabled = true
+        wv.settings.useWideViewPort = false
+        wv.settings.loadWithOverviewMode = false
+        wv.settings.builtInZoomControls = true
+        wv.settings.displayZoomControls = false
+        // 新窗口请求（target="_blank" / window.open）走 onCreateWindow，
+        // 不装这个通道点登录类链接会被 WebView 吞掉直接白屏
+        wv.settings.setSupportMultipleWindows(true)
+        // v112：页面不得打开本地文件与内容提供器；不允许 https 页面混入 http 资源
+        wv.settings.allowFileAccess = false
+        wv.settings.allowContentAccess = false
+        wv.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        wv.addJavascriptInterface(object {
+            @android.webkit.JavascriptInterface
+            fun onLayoutBroken() {
+                // 上限 2 次重建，防无限循环
+                wv.post { if (webRecreate < 2) { webRecreate++; recreateWebView() } }
+            }
+        }, "DshMini")
+        wv.webViewClient = object : WebViewClient() {
+            // 非 WebUI 域名的 http(s) 链接（如登录 DeepSeek 官网）跳系统浏览器
+            override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
+                val u = request.url
+                // v111：导航记录只留协议/主机/端口/路径，查询串里可能有访问令牌
+                consoleErrors.add("nav: " + app.dsh.mini.engine.Redactor.url(u))
+                // v112：本地来源须同时满足主机与端口（只认引擎自己的那个端口）
+                val isLocal = (u.host == "127.0.0.1" || u.host == "localhost") &&
+                    u.port == EngineManager.DEFAULT_PORT
+                if (!isLocal && (u.scheme == "http" || u.scheme == "https")) {
+                    runCatching {
+                        Intent(Intent.ACTION_VIEW, u).let {
+                            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            ctx.startActivity(it)
+                        }
+                    }
+                    return true
+                }
+                return false
+            }
+            override fun onPageFinished(view: WebView, url: String) {
+                if (url.startsWith("data:")) return  // 预热页不算
+                // 零注入原则：不动 CSS、不动 DOM。仅读取诊断 + 坏道检测。
+                view.evaluateJavascript(
+                    """
+                    (function(){
+                      setTimeout(function(){
+                        var out = {};
+                        try {
+                          out.vw = window.innerWidth + 'x' + window.innerHeight;
+                          var root = document.getElementById('root') || document.getElementById('app') || document.body;
+                          out.rootKids = root ? root.children.length : -1;
+                          var vis = [];
+                          var els = root.querySelectorAll('*');
+                          for (var i = 0; i < els.length && vis.length < 14; i++) {
+                            var el = els[i];
+                            var r = el.getBoundingClientRect();
+                            if (r.width < 2 && r.height < 2) continue;
+                            var cs = getComputedStyle(el);
+                            vis.push(el.tagName + '.' + String(el.className || '').split(' ')[0].slice(0, 24)
+                              + ' [' + Math.round(r.x) + ',' + Math.round(r.y) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ']'
+                              + ' ' + cs.position + ' fz=' + cs.fontSize);
+                          }
+                          out.vis = vis.length ? vis.join(' | ') : '(无可见元素)';
+                          out.chain = ['html:' + document.documentElement.offsetHeight,
+                            'body:' + (document.body ? document.body.offsetHeight : -1),
+                            'root:' + (root ? root.offsetHeight : -1)].join(' ');
+                          if (document.documentElement.offsetHeight === 0
+                              && window.innerHeight > 0 && window.DshMini) {
+                            window.DshMini.onLayoutBroken();
+                          }
+                        } catch (e) { out.err = String(e); }
+                        window.AndroidDiag = JSON.stringify(out);
+                      }, 2500);
+                    })();
+                    """.trimIndent(),
+                    null,
+                )
+            }
+            override fun onReceivedError(view: WebView, req: android.webkit.WebResourceRequest, err: android.webkit.WebResourceError) {
+                consoleErrors.add("load: ${err.description} " + app.dsh.mini.engine.Redactor.url(req.url))
+            }
+        }
+        var toastCount = 0
+        wv.webChromeClient = object : WebChromeClient() {
+            // 网页请求选择文件（输入框的「文件」入口）：默认实现直接返回 false，
+            // 系统选择器不会被调起，表现为"点了没反应"
+            override fun onShowFileChooser(
+                webView: WebView,
+                filePathCallback: android.webkit.ValueCallback<Array<Uri>>,
+                fileChooserParams: FileChooserParams,
+            ): Boolean {
+                // 上一次还没回调的先收尾，避免网页一直等
+                fileChooserCallback?.onReceiveValue(null)
+                fileChooserCallback = filePathCallback
+                val intent = fileChooserParams.createIntent()
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                runCatching { fileChooser.launch(intent) }
+                    .onFailure {
+                        fileChooserCallback = null
+                        filePathCallback.onReceiveValue(null)
+                    }
+                return true
+            }
+            // target="_blank" / window.open：用临时 WebView 接住首次导航
+            // 拿到目标 URL 后转系统浏览器（吃掉新窗口，不留在容器内）
+            override fun onCreateWindow(
+                view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message,
+            ): Boolean {
+                val tmp = WebView(view.context)
+                // v112：临时 WebView 只用来接住一次导航，交出去之后立即销毁
+                var disposed = false
+                fun dispose(w: WebView) {
+                    if (disposed) return
+                    disposed = true
+                    w.post { runCatching { w.destroy() } }
+                }
+                tmp.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(v: WebView, request: android.webkit.WebResourceRequest): Boolean {
+                        val u = request.url
+                        if (u.scheme == "http" || u.scheme == "https") {
+                            runCatching {
+                                Intent(Intent.ACTION_VIEW, u).let {
+                                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    ctx.startActivity(it)
+                                }
+                            }
+                        }
+                        dispose(v)
+                        return true  // 一律吞掉：外部浏览器已接手 / 本地链接不另开窗口
+                    }
+                }
+                // 新窗口没有发生导航时（如 about:blank）上面不会触发，兜底定时销毁
+                tmp.postDelayed({ dispose(tmp) }, 5000)
+                (resultMsg.obj as WebView.WebViewTransport).webView = tmp
+                resultMsg.sendToTarget()
+                return true
+            }
+            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    val msg = message.message()
+                    consoleErrors.add("js: ${msg.take(300)}")
+                    // 上游 deepseek-account 已知 bug：平台 WAF 403 拦 GET
+                    // （官方仓库 #11601 未修），只影响账号面板，不影响推理。
+                    // 纯噪音不弹 toast，只留 LOG 供诊断。
+                    val noise = msg.startsWith("[deepseek-account]") || msg.contains("account read failed")
+                    if (!noise && toastCount < 3) {
+                        toastCount++
+                        Toast.makeText(ctx, "web: ${msg.take(180)}", Toast.LENGTH_LONG).show()
+                    }
+                }
+                return true
+            }
+        }
+        // Soodok 式预热：用真实尺寸的占位页（about:blank 不走正常
+        // 视口初始化），让 Blink 在正确尺寸下完成 ICB 初始化
+        wv.loadData(
+            "<!DOCTYPE html><html><body style='height:100vh;margin:0'>warmup</body></html>",
+            "text/html", "utf-8",
+        )
+        // 等 View 有尺寸且预热完成后加载真正的 WebUI
+        fun loadWhenSized(w: WebView, target: String, tries: Int) {
+            if (w.height > 0) {
+                w.postDelayed({ loadWebTarget(w, target) }, 120)
+                return
+            }
+            if (tries <= 0) { loadWebTarget(w, target); return }
+            w.postDelayed({ loadWhenSized(w, target, tries - 1) }, 60)
+        }
+        wv.post { loadWhenSized(wv, url, 50) }
+    }
+
+    // ================= 设置页 =================
+
+    private fun openSection(name: String, back: String? = null) {
+        sectionBack = back
+        section = name
+        renderNow()
+    }
+
+    /** 返回上一层，同时把「上一层是谁」清掉（v96 及之前没清，返回会原地不动） */
+    private fun closeSection() {
+        section = sectionBack
+        sectionBack = null
+        renderNow()
+    }
+
+    private fun renderSettings(pal: Pal) {
+        // closeTick 变化 = 外部请求收起子页（下载页点「下载」后跳回首页）
+        if (jumpToHome != lastCloseTick) {
+            lastCloseTick = jumpToHome
+            if (jumpToHome > 0) { section = null; sectionBack = null }
+        }
+        // 进「下载源与版本」页自动查一次版本清单更新（只在远端比本地新时才拉完整 config）
+        if (section == "下载源与版本" && lastSection != "下载源与版本" && !configChecking) refreshConfig()
+        lastSection = section
+        backCallback.isEnabled = section != null
+
+        // 运行时版本：以"是否已有可用运行时"为重新读取的触发点
         val rtReady = uiState != UiState.NotInstalled && uiState != UiState.Installing
-        var rtVersions by remember { mutableStateOf<RuntimeInstaller.LocalVersions?>(null) }
-        LaunchedEffect(rtReady, verTick) {
-            // 先清旧值再读，卸载后不会残留上一版的版本号
+        val key = "$rtReady|$verTick"
+        if (key != rtKey) {
+            rtKey = key
             rtVersions = null
-            rtVersions = withContext(Dispatchers.IO) {
-                if (rtReady && RuntimeInstaller.isInstalled(layout)) RuntimeInstaller.localVersions(layout)
+            lifecycleScope.launch(Dispatchers.IO) {
+                rtVersions = if (rtReady && RuntimeInstaller.isInstalled(layout)) RuntimeInstaller.localVersions(layout)
                 else RuntimeInstaller.LocalVersions(null, null, null)
             }
         }
@@ -1146,957 +1358,515 @@ class MainActivity : ComponentActivity() {
         val nodeVer = shown(rtVersions?.node, if (rtReady) "读取失败" else "未安装")
         val bashVer = shown(rtVersions?.bash, if (rtReady) "读取失败" else "未安装")
         val dshVer = shown(rtVersions?.dsh, if (rtReady) "读取失败" else "未安装")
-        val appVer = remember {
-            runCatching {
-                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
-            }.getOrNull() ?: "0.0.1"
-        }
+        val appVer = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "0.0.1"
 
-        fun renderLogs(files: List<File>): String {
-            val head = if (logLive) {
-                "阶段：$stage    进度：${(progress * 100).toInt()}%\n" +
-                    "npm 段：${RuntimeInstaller.npmPhase}    已下载：${RuntimeInstaller.npmFetched}    已解包/总数：${RuntimeInstaller.npmAdded}/${RuntimeInstaller.npmTotal}\n\n"
-            } else ""
-            return head + files.joinToString("\n\n") { f ->
-                "==== ${f.name} ====\n" + runCatching {
-                    f.readText().trim().takeLast(3000).ifBlank { "(空)" }
-                }.getOrDefault("(不存在)")
+        val keepY = settingsScroll.scrollY
+        settingsRoot.removeAllViews()
+        settingsRoot.setBackgroundColor(pal.bg)
+        settingsRoot.addView(space(10f))
+        // 标题行：设置首页居中显示"设置"；分类页左上角是返回箭头 + 分类名
+        val titleRow = FrameLayout(this).apply { layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT) }
+        if (section == null) {
+            titleRow.addView(text("设置", 18f, pal.fg, bold = true), FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        } else {
+            val back = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 0, dp(12f), 0)
+                layoutParams = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START)
+                setOnClickListener { closeSection() }
             }
+            back.addView(IconView(this@MainActivity).apply { kind = IconView.Kind.ArrowLeft; color = pal.fg }, LinearLayout.LayoutParams(dp(18f), dp(18f)))
+            back.addView(View(this), LinearLayout.LayoutParams(dp(8f), 1))
+            back.addView(text(section ?: "", 18f, pal.fg, bold = true))
+            titleRow.addView(back)
         }
+        settingsRoot.addView(titleRow)
+        settingsRoot.addView(space(28f))
 
-        fun openLog(title: String, files: List<File>, live: Boolean = false) {
-            logTitle = title
-            logFiles = files
-            logLive = live
-            logBody = renderLogs(files)
-            showLogDialog = true
-        }
-
-        // 实时日志：弹窗打开期间每秒重读文件与 npm 实时计数（复制按钮拿到的也是当下快照）
-        LaunchedEffect(showLogDialog, logLive) {
-            while (showLogDialog && logLive) {
-                delay(1000)
-                logBody = renderLogs(logFiles)
+        /** 分类页里的设置项容器（容器后留 18dp） */
+        fun group(build: LinearLayout.() -> Unit) {
+            val g = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
             }
+            g.build()
+            settingsRoot.addView(g)
+            settingsRoot.addView(space(18f))
+        }
+        /** 一行设置项：左名称、右值/箭头；整行可点（行后留 8dp） */
+        fun LinearLayout.row(label: String, value: String? = null, arrow: Boolean = false, onClick: (() -> Unit)? = null): LinearLayout {
+            val r = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14f), dp(13f), dp(14f), dp(13f))
+                background = rounded(pal.card, 12f)
+                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+                if (onClick != null) {
+                    isClickable = true
+                    setOnClickListener { onClick() }
+                }
+            }
+            r.addView(text(label, 14f, pal.fg), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            if (value != null) r.addView(text(value, 12f, pal.sub), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8f) })
+            if (arrow) r.addView(IconView(this@MainActivity).apply { kind = IconView.Kind.ArrowRight; color = pal.sub }, LinearLayout.LayoutParams(dp(14f), dp(14f)))
+            addView(r)
+            addView(space(8f))
+            return r
+        }
+        fun LinearLayout.info(label: String, value: String) = row(label, value)
+        /** 权限行：名称 + 说明在左，状态在右；granted=null 表示状态读不到（厂商私有） */
+        fun LinearLayout.perm(label: String, desc: String, granted: Boolean?, onClick: () -> Unit) {
+            val r = row(label, onClick = onClick)
+            r.removeAllViews()
+            val col = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(text(label, 14f, pal.fg))
+            col.addView(text(desc, 12f, pal.sub), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(4f) })
+            r.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            val t = when (granted) { true -> "已开启"; false -> "未开启"; null -> "去设置" }
+            // 未开启用主色提醒去开，已开启/仅入口用次要色
+            r.addView(text(t, 12f, if (granted == false) pal.fg else pal.sub))
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(bg)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(20.dp)
-                .padding(bottom = 96.dp)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(10.dp))
-            // 标题行：与首页标题同一排法（顶部对齐，不做垂直居中，避免观感下沉）。
-            // 首页居中显示"设置"；分类页左上角是返回箭头 + 分类名，靠左不居中
-            Box(Modifier.fillMaxWidth()) {
-                if (section == null) {
-                    Text("设置", color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.TopCenter))
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { closeSection() }
-                            .padding(end = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ArrowIcon(left = true, color = fg, size = 18)
-                        Spacer(Modifier.width(8.dp))
-                        Text(section ?: "", color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        when (section) {
+            null -> for (name in listOf("通用", "主题", "权限", "运行时", "诊断", "关于")) {
+                // 设置首页六行直接排列、行距 8dp（与 v113 一致：首页不套分组容器，分组容器会多出 18dp）
+                settingsRoot.row(name, arrow = true) { openSection(name) }
+            }
+            "通用" -> group {
+                val r = row("启动成功后自动进入 DSH 界面")
+                // 开关配色：轨道始终是灰色，开启=圆钮在右且为绿色，关闭=圆钮在左且为白色
+                val sw = Switch(this@MainActivity).apply {
+                    scaleX = 0.85f; scaleY = 0.85f
+                    isChecked = autoEnter
+                    trackTintList = ColorStateList.valueOf(pal.track)
+                    thumbTintList = ColorStateList(
+                        arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                        intArrayOf(0xFF34C759.toInt(), 0xFFFFFFFF.toInt()),
+                    )
+                    setOnCheckedChangeListener { _, b ->
+                        autoEnter = b
+                        getSharedPreferences("dsh_settings", MODE_PRIVATE).edit().putBoolean("auto_enter_dsh", b).apply()
                     }
                 }
+                r.addView(sw)
             }
-            Spacer(Modifier.height(28.dp))
-
-            if (section == null) {
-                // 设置首页：各入口，点整行进入对应分类页
-                for (name in listOf("通用", "主题", "权限", "运行时", "诊断", "关于")) {
-                    SettingRow(fg = fg, onClick = { openSection(name) }) {
-                        Text(name, color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                        ArrowIcon(left = false, color = sub, size = 14)
-                    }
-                }
-            } else {
-                if (section == "通用") SettingGroup {
-                SettingRow(fg = fg) {
-                    Text("启动成功后自动进入 DSH 界面", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    // 开关配色：轨道始终是灰色（黑底/白底各一档），开启=圆钮在右且为绿色，关闭=圆钮在左且为白色。
-                    // 取消开关自带的最小点击区域，避免把这一行撑得比其他页的卡片高
-                    val track = if (appIsDark()) Color(0xFF39393D) else Color(0xFFD1D1D6)
-                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                        Switch(
-                            modifier = Modifier.scale(0.85f),
-                            checked = autoEnter,
-                            onCheckedChange = {
-                                autoEnter = it
-                                prefs.edit().putBoolean("auto_enter_dsh", it).apply()
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedTrackColor = track,
-                                uncheckedTrackColor = track,
-                                checkedThumbColor = Color(0xFF34C759),
-                                uncheckedThumbColor = Color(0xFFFFFFFF),
-                            ),
-                        )
-                    }
-                }
-            }
-
-                if (section == "主题") SettingGroup {
-                SettingRow(fg = fg, onClick = { showThemeDialog = true }) {
-                    Text("外观", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Text(themeLabel(themeMode), color = sub, fontSize = 12.sp)
-                }
-                }
-                if (section == "权限") SettingGroup {
-                // permTick 变化（从系统设置/授权弹窗返回）时重查，状态随之刷新
-                val tick = permTick
-                val notifOn = remember(tick) { notificationsGranted() }
-                val batteryOn = remember(tick) { batteryIgnored() }
-                val storageOn = remember(tick) { storageGranted() }
-                val allFilesOn = remember(tick) { allFilesGranted() }
-                SettingPermRow(fg, sub, "通知", "允许 DSH-Mini 发送通知", notifOn) { openNotificationSettings() }
+            "主题" -> group { row("外观", themeLabel(themeMode), onClick = { showThemeDialog = true }) }
+            "权限" -> group {
+                // 从系统设置/授权弹窗返回时 permTick 变化 → 触发重绘，状态随之刷新
+                perm("通知", "允许 DSH-Mini 发送通知", notificationsGranted()) { openNotificationSettings() }
                 // 自启动是厂商私有开关，安卓读不到状态，只提供入口
-                SettingPermRow(fg, sub, "自启动", "允许应用开机或后台自动启动", null) { openAutostartSettings() }
-                SettingPermRow(fg, sub, "后台运行", "不受电池优化限制，保持引擎在后台运行", batteryOn) { requestIgnoreBattery() }
-                SettingPermRow(fg, sub, "存储", "读取照片、视频与音频", storageOn) { requestStorage() }
+                perm("自启动", "允许应用开机或后台自动启动", null) { openAutostartSettings() }
+                perm("后台运行", "不受电池优化限制，保持引擎在后台运行", batteryIgnored()) { requestIgnoreBattery() }
+                perm("存储", "读取照片、视频与音频", storageGranted()) { requestStorage() }
                 if (Build.VERSION.SDK_INT >= 30) {
-                    SettingPermRow(fg, sub, "所有文件", "管理手机存储中的全部文件。开启后 AI 执行的命令可以读写整个共享存储（下载、文档等），建议只在需要时开启", allFilesOn) { openAllFilesSettings() }
+                    perm("所有文件", "管理手机存储中的全部文件。开启后 AI 执行的命令可以读写整个共享存储（下载、文档等），建议只在需要时开启", allFilesGranted()) { openAllFilesSettings() }
                 }
             }
-
-                if (section == "运行时") SettingGroup {
-                SettingRow(fg = fg, onClick = { openSection("下载源与版本", "运行时") }) {
-                    Text("下载源与版本", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    ArrowIcon(left = false, color = sub, size = 14)
-                }
-                SettingInfoRow(fg, sub, "Node 运行时", nodeVer)
-                SettingInfoRow(fg, sub, "Bash 运行时", bashVer)
-                SettingInfoRow(fg, sub, "DSH 内核", dshVer)
-                SettingRow(fg = fg, onClick = { showReinstallDialog = true }) {
-                    Text("卸载运行时", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Text("移除内核与运行时", color = sub, fontSize = 12.sp)
-                }
+            "运行时" -> group {
+                row("下载源与版本", arrow = true) { openSection("下载源与版本", "运行时") }
+                info("Node 运行时", nodeVer)
+                info("Bash 运行时", bashVer)
+                info("DSH 内核", dshVer)
+                row("卸载运行时", "移除内核与运行时") { showReinstallDialog = true }
             }
-
-                if (section == "下载源与版本") {
-                    val cfg = appConfig
-                    if (cfg == null) {
-                        SettingGroup { SettingInfoRow(fg, sub, "版本清单", "读取失败") }
-                    } else {
-                        val nSel = chosenNode(cfg) ?: cfg.node.first()
-                        val dSel = chosenDsh(cfg) ?: cfg.dsh.first()
-                        val bundleUrls = cfg.bundleUrls(nSel.bundleTag)
-                        val npmUrls = cfg.sources.npmRegistry
-                        // 进页（或换了 Node 版本导致运行时包地址变化）即并发测速
-                        LaunchedEffect(bundleUrls, npmUrls) {
-                            probing = true
+            "下载源与版本" -> {
+                val cfg = appConfig
+                if (cfg == null) {
+                    group { info("版本清单", "读取失败") }
+                } else {
+                    val nSel = chosenNode(cfg) ?: cfg.node.first()
+                    val dSel = chosenDsh(cfg) ?: cfg.dsh.first()
+                    val bundleUrls = cfg.bundleUrls(nSel.bundleTag)
+                    val npmUrls = cfg.sources.npmRegistry
+                    // 进页（或换了 Node 版本导致运行时包地址变化）即并发测速
+                    val pk = (bundleUrls + npmUrls).joinToString("|")
+                    if (pk != probeKey) {
+                        probeKey = pk
+                        probing = true
+                        lifecycleScope.launch(Dispatchers.IO) {
                             probeLatency = probeAll(bundleUrls + npmUrls)
                             probing = false
                         }
-                        // 进页自动查一次版本清单更新（只在远端比本地新时才拉完整 config）
-                        LaunchedEffect(Unit) { if (!configChecking) refreshConfig() }
-                        val installedNode = if (rtReady) rtVersions?.node else null
-                        val installedDsh = if (rtReady) rtVersions?.dsh else null
-                        // 引擎运行中或下载进行中禁止就地下载：换 node 是动引擎脚下的地板，必须先停
-                        val engineBlocked = when (uiState) {
-                            UiState.Starting, UiState.Running -> "引擎运行中，停止后可下载"
-                            UiState.Installing -> "下载进行中"
-                            else -> null
-                        }
-                        val dlBlocked = engineBlocked != null
-                        Text(
-                            "选择从哪里下载、要哪一版运行环境。所选版本与已安装不同时，可在卡片里直接下载。",
-                            color = sub, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        DownloadCard(
-                            bg = bg, fg = fg, sub = sub,
-                            title = "Node.js",
-                            version = nSel.version, versions = cfg.node.map { it.version },
-                            sources = bundleUrls, prefKey = "bundle_source",
-                            installed = installedNode, blocked = engineBlocked,
-                            onPickVersion = { v -> pickNode(v) },
-                            onDownload = if (dlBlocked) null else ({ downloadFromSettings("node") }),
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        DownloadCard(
-                            bg = bg, fg = fg, sub = sub,
-                            title = "DSH 内核",
-                            version = dSel.version, versions = cfg.dsh.map { it.version },
-                            sources = npmUrls, prefKey = "npm_source",
-                            installed = installedDsh, blocked = engineBlocked,
-                            onPickVersion = { v ->
-                                // 降级防护：选了比已安装更旧的版本，先确认并卸载运行时，卸载后回首页重装
-                                if (installedDsh != null && RuntimeInstaller.compareVersions(installedDsh, v) > 0) {
-                                    pendingDowngrade = v
-                                    showDowngradeDialog = true
-                                } else {
-                                    pickDsh(v)
-                                }
-                            },
-                            onDownload = if (dlBlocked) null else ({
-                                if (installedDsh != null &&
-                                    RuntimeInstaller.compareVersions(installedDsh, dSel.version) > 0
-                                ) {
-                                    // 点下载时选的仍是比已装更旧的版本：走降级防护
-                                    pendingDowngrade = dSel.version
-                                    showDowngradeDialog = true
-                                } else {
-                                    downloadFromSettings("dsh")
-                                }
-                            }),
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Text(configOrigin, color = sub, fontSize = 12.sp, modifier = Modifier.fillMaxWidth())
-                        dlStatus?.let {
-                            Spacer(Modifier.height(6.dp))
-                            Text(it, color = sub, fontSize = 12.sp, modifier = Modifier.fillMaxWidth())
-                        }
+                    }
+                    val installedNode = if (rtReady) rtVersions?.node else null
+                    val installedDsh = if (rtReady) rtVersions?.dsh else null
+                    // 引擎运行中或下载进行中禁止就地下载：换 node 是动引擎脚下的地板，必须先停
+                    val engineBlocked = when (uiState) {
+                        UiState.Starting, UiState.Running -> "引擎运行中，停止后可下载"
+                        UiState.Installing -> "下载进行中"
+                        else -> null
+                    }
+                    settingsRoot.addView(text("选择从哪里下载、要哪一版运行环境。所选版本与已安装不同时，可在卡片里直接下载。", 12f, pal.sub), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                    settingsRoot.addView(space(12f))
+                    downloadCard(pal, "Node.js", nSel.version, cfg.node.map { it.version }, bundleUrls, "bundle_source", installedNode, engineBlocked,
+                        onPickVersion = { pickNode(it) },
+                        onDownload = if (engineBlocked != null) null else ({ downloadFromSettings("node") }))
+                    settingsRoot.addView(space(12f))
+                    downloadCard(pal, "DSH 内核", dSel.version, cfg.dsh.map { it.version }, npmUrls, "npm_source", installedDsh, engineBlocked,
+                        onPickVersion = { v ->
+                            // 降级防护：选了比已安装更旧的版本，先确认并卸载运行时，卸载后回首页重装
+                            if (installedDsh != null && RuntimeInstaller.compareVersions(installedDsh, v) > 0) {
+                                pendingDowngrade = v
+                                showDowngradeDialog = true
+                            } else pickDsh(v)
+                        },
+                        onDownload = if (engineBlocked != null) null else ({
+                            if (installedDsh != null && RuntimeInstaller.compareVersions(installedDsh, dSel.version) > 0) {
+                                // 点下载时选的仍是比已装更旧的版本：走降级防护
+                                pendingDowngrade = dSel.version
+                                showDowngradeDialog = true
+                            } else downloadFromSettings("dsh")
+                        }))
+                    settingsRoot.addView(space(12f))
+                    settingsRoot.addView(text(configOrigin, 12f, pal.sub), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                    dlStatus?.let {
+                        settingsRoot.addView(space(6f))
+                        settingsRoot.addView(text(it, 12f, pal.sub), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
                     }
                 }
-
-                if (section == "诊断") SettingGroup {
-                SettingRow(fg = fg, onClick = {
+            }
+            "诊断" -> group {
+                row("安装日志") {
                     openLog("安装日志（实时）", listOf(
                         File(layout.tmpDir, "npm-dryrun.log"),
                         File(layout.tmpDir, "npm-dryrun.err"),
                         File(layout.tmpDir, "npm-install.log"),
                         File(layout.tmpDir, "npm-install.err"),
                     ), live = true)
-                }) {
-                    Text("安装日志", color = fg, fontSize = 14.sp)
                 }
-                SettingRow(fg = fg, onClick = {
-                    openLog("引擎日志", listOf(File(layout.tmpDir, "engine.log")))
-                }) {
-                    Text("引擎日志", color = fg, fontSize = 14.sp)
-                }
-                SettingRow(fg = fg, onClick = { showClearCredDialog = true }) {
-                    Text("清除账号凭据", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Text("退出 DeepSeek 登录", color = sub, fontSize = 12.sp)
-                }
+                row("引擎日志") { openLog("引擎日志", listOf(File(layout.tmpDir, "engine.log"))) }
+                row("清除账号凭据", "退出 DeepSeek 登录") { showClearCredDialog = true }
             }
-
-                if (section == "关于") SettingGroup {
-                SettingInfoRow(fg, sub, "应用版本", appVer)
-                SettingRow(fg = fg, onClick = { openInBrowser(ctx, "https://github.com/zhizhicat/DSH-Mini") }) {
-                    Text("项目地址", color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    ArrowIcon(left = false, color = sub, size = 14)
-                }
-                }
-                }
-        }
-
-        if (showThemeDialog) {
-            AlertDialog(
-                containerColor = bg,
-                titleContentColor = fg,
-                textContentColor = fg,
-                onDismissRequest = { showThemeDialog = false },
-                title = { Text("主题设置") },
-                text = {
-                    Column {
-                        for ((mode, label) in listOf("light" to "白色", "dark" to "黑色", "system" to "跟随系统")) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        themeMode = mode
-                                        prefs.edit().putString("theme_mode", mode).apply()
-                                        showThemeDialog = false
-                                    }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(
-                                    selected = themeMode == mode,
-                                    colors = RadioButtonDefaults.colors(selectedColor = fg, unselectedColor = sub),
-                                    onClick = {
-                                    themeMode = mode
-                                    prefs.edit().putString("theme_mode", mode).apply()
-                                    showThemeDialog = false
-                                })
-                                Spacer(Modifier.width(8.dp))
-                                Text(label, color = fg, fontSize = 14.sp)
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showThemeDialog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("关闭") }
-                },
-            )
-        }
-        if (showReinstallDialog) {
-            AlertDialog(
-                containerColor = bg,
-                titleContentColor = fg,
-                textContentColor = fg,
-                onDismissRequest = { showReinstallDialog = false },
-                title = { Text("卸载运行时") },
-                text = { Text("将停止引擎并删除已安装的运行时与内核。卸载后可重新安装，继续吗？") },
-                confirmButton = {
-                    TextButton(onClick = { showReinstallDialog = false; uninstallRuntime() }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("卸载") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showReinstallDialog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("取消") }
-                },
-            )
-        }
-        if (showDowngradeDialog) {
-            AlertDialog(
-                containerColor = bg,
-                titleContentColor = fg,
-                textContentColor = fg,
-                onDismissRequest = { showDowngradeDialog = false },
-                title = { Text("降级 DSH 内核") },
-                text = { Text("${pendingDowngrade ?: ""} 比当前已安装的 ${rtVersions?.dsh ?: ""} 旧。降级前需要先卸载运行时：引擎与内核会被删除，账号、会话和附件会保留。卸载后回到首页重新安装即可。") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        showDowngradeDialog = false
-                        pendingDowngrade?.let { pickDsh(it) }
-                        uninstallRuntime()
-                    }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("卸载并选用此版本") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showDowngradeDialog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("取消") }
-                },
-            )
-        }
-        if (showClearCredDialog) {
-            AlertDialog(
-                containerColor = bg,
-                titleContentColor = fg,
-                textContentColor = fg,
-                onDismissRequest = { showClearCredDialog = false },
-                title = { Text("清除账号凭据") },
-                text = { Text("将停止引擎，并删除 DeepSeek 登录凭据和页面保存的登录信息（Cookie 与网站数据）。清除后可重新登录，继续吗？") },
-                confirmButton = {
-                    TextButton(onClick = { showClearCredDialog = false; clearAccountCredentials() }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("清除") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showClearCredDialog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("取消") }
-                },
-            )
-        }
-        if (showLogDialog) {
-            AlertDialog(
-                containerColor = bg,
-                titleContentColor = fg,
-                textContentColor = fg,
-                onDismissRequest = { showLogDialog = false },
-                confirmButton = {
-                    Row {
-                        TextButton(onClick = { copyToClipboard(ctx, logTitle, logBody) }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("复制全文") }
-                        TextButton(onClick = { showLogDialog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("关闭") }
-                    }
-                },
-                title = { Text(logTitle) },
-                text = {
-                    Text(
-                        logBody,
-                        fontSize = 11.sp,
-                        modifier = Modifier.verticalScroll(rememberScrollState()).height(320.dp),
-                    )
-                },
-            )
-        }
-    }
-
-    /** 箭头图标（向左=返回，向右=进入）：Canvas 画两段线，不依赖图标库 */
-    @Composable
-    private fun ArrowIcon(left: Boolean, color: Color, size: Int = 14) {
-        Canvas(Modifier.size(size.dp)) {
-            val w = this.size.width
-            val h = this.size.height
-            val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            val tipX = if (left) w * 0.3f else w * 0.7f
-            val tailX = if (left) w * 0.7f else w * 0.3f
-            val path = Path().apply {
-                moveTo(tailX, h * 0.15f)
-                lineTo(tipX, h * 0.5f)
-                lineTo(tailX, h * 0.85f)
+            "关于" -> group {
+                info("应用版本", appVer)
+                row("项目地址", arrow = true) { openInBrowser(this@MainActivity, "https://github.com/zhizhicat/DSH-Mini") }
             }
-            drawPath(path, color, style = stroke)
         }
+        settingsScroll.setBackgroundColor(pal.bg)
+        settingsScroll.post { settingsScroll.scrollTo(0, keepY) }
     }
 
-    /** 分类页里的设置项容器（分类名已在页头显示，不再重复标题） */
-    @Composable
-    private fun SettingGroup(content: @Composable ColumnScope.() -> Unit) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color.Transparent, RoundedCornerShape(12.dp)),
-            content = content,
-        )
-        Spacer(Modifier.height(18.dp))
-    }
-
-    /**
-     * 「下载源与版本」页的一张卡片：左上角粗体名称，右上角版本选择框（同一行、垂直居中对齐），
-     * 下面一排源标签：「自动选择」+ 各源及其最近一次测速；点标签即保存为该类的源偏好。
-     */
-    @OptIn(ExperimentalLayoutApi::class)
-    @Composable
-    private fun DownloadCard(
-        bg: Color, fg: Color, sub: Color,
-        title: String,
-        version: String, versions: List<String>,
-        sources: List<String>, prefKey: String,
+    /** 「下载源与版本」页的一张卡片：名称 + 版本选择框，下面一排源标签，再下是就地下载区 */
+    private fun downloadCard(
+        pal: Pal, title: String, version: String, versions: List<String>, sources: List<String>, prefKey: String,
         installed: String?, blocked: String?,
-        onPickVersion: (String) -> Unit,
-        onDownload: (() -> Unit)?,
+        onPickVersion: (String) -> Unit, onDownload: (() -> Unit)?,
     ) {
-        val cardBg = if (appIsDark()) Color(0xFF141414) else Color(0xFFF5F5F5)
-        val line = sub.copy(alpha = 0.35f)
         val prefs = getSharedPreferences("dsh_settings", MODE_PRIVATE)
-        var showDialog by remember { mutableStateOf(false) }
-        var chosenHost by remember(prefKey) { mutableStateOf(chosenSourceHost(prefKey)) }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(cardBg, RoundedCornerShape(12.dp))
-                .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
-        ) {
-            // 名称与版本框放在同一行里垂直居中，两者的中线自然对齐（不靠固定高度去凑）
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Box(
-                    modifier = Modifier
-                        .height(20.dp)
-                        .border(1.dp, line, RoundedCornerShape(6.dp))
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { showDialog = true }
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(version, color = fg, fontSize = 12.sp, maxLines = 1)
-                }
+        val chosenHost = chosenSourceHost(prefKey)
+        val line = argb(0.35f, pal.sub)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14f), dp(10f), dp(14f), dp(14f))
+            background = rounded(pal.card, 12f)
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        }
+        // 名称与版本框同一行、垂直居中
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(text(title, 14f, pal.fg, bold = true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        head.addView(text(version, 12f, pal.fg).apply {
+            background = rounded(0, 6f, line, 1f)
+            setPadding(dp(8f), 0, dp(8f), 0)
+            gravity = Gravity.CENTER
+            isClickable = true
+            setOnClickListener { versionPicker = title }
+        }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(20f)))
+        card.addView(head)
+        card.addView(space(12f))
+        val flow = FlowLayout(this)
+        fun chip(name: String, state: String?, selected: Boolean, onClick: () -> Unit) {
+            val ch = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
+                background = if (selected) rounded(0xFF34C759.toInt(), 50f) else rounded(0, 50f, line, 1f)
+                isClickable = true
+                setOnClickListener { onClick(); renderNow() }
             }
-            Spacer(Modifier.height(12.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SourceChip(fg, sub, "自动选择", null, chosenHost == null) {
-                    chosenHost = null
-                    prefs.edit().putString(prefKey, "auto").apply()
-                }
-                for (url in sources) {
-                    val host = RuntimeConfig.hostOf(url)
-                    val ms = probeLatency[url]
-                    val state = when {
-                        ms != null -> "$ms ms"
-                        probing -> "测速中…"
-                        else -> "不通"
-                    }
-                    SourceChip(fg, sub, RuntimeConfig.labelOf(url), state, chosenHost == host) {
-                        chosenHost = host
-                        prefs.edit().putString(prefKey, host).apply()
-                    }
-                }
+            ch.addView(text(name, 12f, if (selected) 0xFFFFFFFF.toInt() else pal.fg, bold = true))
+            if (state != null) ch.addView(text(state, 12f, if (selected) 0xFFFFFFFF.toInt() else pal.sub), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(5f) })
+            flow.addView(ch)
+        }
+        chip("自动选择", null, chosenHost == null) {
+            prefs.edit().putString(prefKey, "auto").apply()
+        }
+        for (url in sources) {
+            val host = RuntimeConfig.hostOf(url)
+            val ms = probeLatency[url]
+            val state = when {
+                ms != null -> "$ms ms"
+                probing -> "测速中…"
+                else -> "不通"
             }
-            // 就地下载区：所选版本与已安装不同时出现；点击后跳回首页看圆环进度
-            if (installed != null && installed != version) {
-                Spacer(Modifier.height(10.dp))
-                if (onDownload != null) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("本地 $installed", color = sub, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = onDownload, colors = ButtonDefaults.textButtonColors(contentColor = fg)) {
-                            Text("下载 $version", color = fg, fontSize = 13.sp)
-                        }
-                    }
-                } else {
-                    Text("本地 $installed · ${blocked ?: "暂不可下载"}", color = sub, fontSize = 12.sp)
-                }
+            chip(RuntimeConfig.labelOf(url), state, chosenHost == host) {
+                prefs.edit().putString(prefKey, host).apply()
             }
         }
+        card.addView(flow)
+        // 就地下载区：所选版本与已安装不同时出现；点击后跳回首页看圆环进度
+        if (installed != null && installed != version) {
+            card.addView(space(10f))
+            if (onDownload != null) {
+                val dl = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                dl.addView(text("本地 $installed", 12f, pal.sub), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                dl.addView(text("下载 $version", 13f, pal.fg).apply {
+                    isClickable = true
+                    setOnClickListener { onDownload() }
+                    setPadding(dp(8f), dp(4f), dp(0f), dp(4f))
+                })
+                card.addView(dl)
+            } else {
+                card.addView(text("本地 $installed · ${blocked ?: "暂不可下载"}", 12f, pal.sub))
+            }
+        }
+        settingsRoot.addView(card)
+    }
 
-        if (showDialog) {
-            AlertDialog(
-                containerColor = bg,
-                titleContentColor = fg,
-                textContentColor = fg,
-                onDismissRequest = { showDialog = false },
-                title = { Text(title) },
-                text = {
-                    // 先限高再挂滚动：限高要作用在滚动框上，写在滚动后面会落到内容上，结果是被裁掉却滚不动
-                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                        for (v in versions) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        onPickVersion(v)
-                                        showDialog = false
-                                    }
-                                    .padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(
-                                    selected = v == version,
-                                    colors = RadioButtonDefaults.colors(selectedColor = fg, unselectedColor = sub),
-                                    onClick = {
-                                        onPickVersion(v)
-                                        showDialog = false
-                                    },
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(v, color = fg, fontSize = 14.sp)
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showDialog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("关闭") }
-                },
-            )
+    private fun renderLogs(files: List<File>): String {
+        val head = if (logLive) {
+            "阶段：$stage    进度：${(progress * 100).toInt()}%\n" +
+                "npm 段：${RuntimeInstaller.npmPhase}    已下载：${RuntimeInstaller.npmFetched}    已解包/总数：${RuntimeInstaller.npmAdded}/${RuntimeInstaller.npmTotal}\n\n"
+        } else ""
+        return head + files.joinToString("\n\n") { f ->
+            "==== ${f.name} ====\n" + runCatching {
+                f.readText().trim().takeLast(3000).ifBlank { "(空)" }
+            }.getOrDefault("(不存在)")
         }
     }
 
-    /** 源标签：选中=绿底白字（与开关的绿同色），未选中=描边；右侧的 state 是延迟或测速状态 */
-    @Composable
-    private fun SourceChip(fg: Color, sub: Color, name: String, state: String?, selected: Boolean, onClick: () -> Unit) {
-        val shape = RoundedCornerShape(50)
-        val body = if (selected) Color.White else fg
-        Row(
-            modifier = Modifier
-                .clip(shape)
-                .background(if (selected) Color(0xFF34C759) else Color.Transparent, shape)
-                .then(if (selected) Modifier else Modifier.border(1.dp, sub.copy(alpha = 0.35f), shape))
-                .clickable(onClick = onClick)
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(name, color = body, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            if (state != null) {
-                Spacer(Modifier.width(5.dp))
-                Text(state, color = if (selected) Color.White else sub, fontSize = 12.sp)
-            }
-        }
+    private fun openLog(title: String, files: List<File>, live: Boolean = false) {
+        logTitle = title
+        logFiles = files
+        logLive = live
+        logBody = renderLogs(files)
+        showLogDialog = true
     }
 
-    @Composable
-    private fun SettingRow(fg: Color, onClick: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
-        val cardBg = if (appIsDark()) Color(0xFF141414) else Color(0xFFF5F5F5)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(cardBg, RoundedCornerShape(12.dp))
-                .let { if (onClick != null) it.clickable(onClick = onClick) else it }
-                .padding(horizontal = 14.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            content = content,
-        )
-        Spacer(Modifier.height(8.dp))
+    // ================= 对话框：由状态标志驱动，标志为真即显示、为假即关闭 =================
+
+    private fun renderDialogs(pal: Pal) {
+        // 运行时包需要更新
+        val sel = pendingBundleUpgrade
+        if (sel != null) {
+            dlg("upgrade", pal, "运行时需要更新",
+                "版本清单里的 Node 运行时（${sel.nodeVersion}）和手机上已安装的不是同一份。\n\n" +
+                    "更新只替换 Node 和原生模块，下载约 ${sel.bundleSize / 1024 / 1024} MB；" +
+                    "DSH 内核、账号和工作区文件都不会动。下载完成后会先核对文件，核对通过才安装。\n\n现在更新吗？",
+                negative = "稍后" to { pendingBundleUpgrade = null },
+                positive = "更新" to { pendingBundleUpgrade = null; upgradeRuntime() })
+        } else dismiss("upgrade")
+        // 报错链路
+        val err = lastError
+        if (err != null && showErrDialog) {
+            dlg("err", pal, "报错链路", err, small = true,
+                negative = "复制" to { copyToClipboard(this, "报错链路", err) },
+                positive = "关闭" to { showErrDialog = false })
+        } else dismiss("err")
+        // 主题
+        if (showThemeDialog) {
+            val d = dlg("theme", pal, "主题设置", null, positive = "关闭" to { showThemeDialog = false })
+            val list = d.findViewById<LinearLayout>(R.id.dialog_list) ?: return
+            // 每次刷新都重建列表（先清空），否则会在同一个列表里不断追加
+            list.removeAllViews()
+            for ((mode, label) in listOf("light" to "白色", "dark" to "黑色", "system" to "跟随系统")) {
+                val choose = {
+                    themeMode = mode
+                    getSharedPreferences("dsh_settings", MODE_PRIVATE).edit().putString("theme_mode", mode).apply()
+                    showThemeDialog = false
+                }
+                val r = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(4f), 0, dp(4f))
+                    isClickable = true
+                    setOnClickListener { choose() }
+                }
+                // 圆钮自己也要响应点击（与整行同一动作）
+                r.addView(RadioButton(this).apply {
+                    buttonTintList = ColorStateList(
+                        arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                        intArrayOf(pal.fg, pal.sub),
+                    )
+                    isChecked = themeMode == mode
+                    setOnClickListener { choose() }
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+                r.addView(text(label, 14f, pal.fg), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8f) })
+                list.addView(r)
+            }
+        } else dismiss("theme")
+        // 卸载运行时
+        if (showReinstallDialog) {
+            dlg("reinstall", pal, "卸载运行时", "将停止引擎并删除已安装的运行时与内核。卸载后可重新安装，继续吗？",
+                positive = "卸载" to { showReinstallDialog = false; uninstallRuntime() },
+                negative = "取消" to { showReinstallDialog = false })
+        } else dismiss("reinstall")
+        // 降级内核
+        if (showDowngradeDialog) {
+            dlg("downgrade", pal, "降级 DSH 内核",
+                "${pendingDowngrade ?: ""} 比当前已安装的 ${rtVersions?.dsh ?: ""} 旧。降级前需要先卸载运行时：引擎与内核会被删除，账号、会话和附件会保留。卸载后回到首页重新安装即可。",
+                positive = "卸载并选用此版本" to {
+                    showDowngradeDialog = false
+                    pendingDowngrade?.let { pickDsh(it) }
+                    uninstallRuntime()
+                },
+                negative = "取消" to { showDowngradeDialog = false })
+        } else dismiss("downgrade")
+        // 清除账号凭据
+        if (showClearCredDialog) {
+            dlg("clearcred", pal, "清除账号凭据",
+                "将停止引擎，并删除 DeepSeek 登录凭据和页面保存的登录信息（Cookie 与网站数据）。清除后可重新登录，继续吗？",
+                positive = "清除" to { showClearCredDialog = false; clearAccountCredentials() },
+                negative = "取消" to { showClearCredDialog = false })
+        } else dismiss("clearcred")
+        // 日志查看（实时日志每秒重读）
+        if (showLogDialog) {
+            val d = dlg("log", pal, logTitle, logBody, small = true,
+                negative = "复制全文" to { copyToClipboard(this, logTitle, logBody) },
+                positive = "关闭" to { showLogDialog = false })
+            d.findViewById<TextView>(R.id.dialog_message)?.text = logBody
+            if (logJob == null) logJob = lifecycleScope.launch {
+                while (showLogDialog) {
+                    delay(1000)
+                    logBody = renderLogs(logFiles)
+                    dialogs["log"]?.findViewById<TextView>(R.id.dialog_message)?.text = logBody
+                }
+                logJob = null
+            }
+        } else { logJob?.cancel(); logJob = null; dismiss("log") }
+        // 版本选择（Node.js / DSH 内核两张卡片各一个）
+        val which = versionPicker
+        if (which != null) {
+            val cfg = appConfig
+            if (cfg == null) { versionPicker = null; return }
+            val versions = if (which == "Node.js") cfg.node.map { it.version } else cfg.dsh.map { it.version }
+            val current = if (which == "Node.js") (chosenNode(cfg) ?: cfg.node.first()).version else (chosenDsh(cfg) ?: cfg.dsh.first()).version
+            val d = dlg("picker", pal, which, null, positive = "关闭" to { versionPicker = null }, listMaxDp = 360f)
+            val list = d.findViewById<LinearLayout>(R.id.dialog_list) ?: return
+            // 每次刷新都重建列表（先清空），否则会在同一个列表里不断追加
+            list.removeAllViews()
+            for (v in versions) {
+                val choose = {
+                    if (which == "Node.js") pickNode(v) else {
+                        val rtReady = uiState != UiState.NotInstalled && uiState != UiState.Installing
+                        val installedDsh = if (rtReady) rtVersions?.dsh else null
+                        if (installedDsh != null && RuntimeInstaller.compareVersions(installedDsh, v) > 0) {
+                            pendingDowngrade = v
+                            showDowngradeDialog = true
+                        } else pickDsh(v)
+                    }
+                    versionPicker = null
+                }
+                val r = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(2f), 0, dp(2f))
+                    isClickable = true
+                    setOnClickListener { choose() }
+                }
+                // 圆钮自己也要响应点击（与整行同一动作）：否则点圆钮只是勾选，不选中也不关闭
+                r.addView(RadioButton(this).apply {
+                    buttonTintList = ColorStateList(
+                        arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                        intArrayOf(pal.fg, pal.sub),
+                    )
+                    isChecked = v == current
+                    setOnClickListener { choose() }
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+                r.addView(text(v, 14f, pal.fg), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8f) })
+                list.addView(r)
+            }
+        } else dismiss("picker")
+    }
+
+    /** 标志为真时创建并显示（已显示则沿用）。用户自行关掉时由 reset 把标志清回，避免下次刷新又弹出 */
+    private fun dlg(
+        key: String, pal: Pal, title: String, message: String?, small: Boolean = false, listMaxDp: Float = 0f,
+        positive: Pair<String, () -> Unit>? = null, negative: Pair<String, () -> Unit>? = null,
+    ): AlertDialog {
+        var d = dialogs[key]
+        if (d == null || !d.isShowing) {
+            val b = AlertDialog.Builder(this)
+            b.setCustomTitle(FrameLayout(this).apply {
+                setPadding(dp(24f), dp(20f), dp(24f), 0)
+                addView(text(title, 18f, pal.fg, bold = true))
+            })
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+                setPadding(dp(24f), dp(8f), dp(24f), dp(8f))
+            }
+            if (message != null) {
+                val tv = text(message, if (small) 11f else 14f, pal.fg).apply { id = R.id.dialog_message }
+                val sv = ScrollView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(if (key == "log") 320 else 340))
+                    addView(tv)
+                }
+                content.addView(sv)
+            } else {
+                val sv = ScrollView(this).apply {
+                    isVerticalScrollBarEnabled = false
+                    layoutParams = if (listMaxDp > 0f) LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+                    else LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+                }
+                if (listMaxDp > 0f) {
+                    // 限高要作用在滚动框上：列表超过高度才可滚
+                    sv.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(listMaxDp).coerceAtMost(resources.displayMetrics.heightPixels * 2 / 3))
+                }
+                sv.addView(LinearLayout(this).apply {
+                    id = R.id.dialog_list
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+                })
+                content.addView(sv)
+            }
+            b.setView(content)
+            if (positive != null) b.setPositiveButton(positive.first) { _, _ -> positive.second() }
+            if (negative != null) b.setNegativeButton(negative.first) { _, _ -> negative.second() }
+            d = b.create()
+            val dd = d
+            dd.setOnDismissListener {
+                if (dialogs[key] === dd) {
+                    dialogs.remove(key)
+                    when (key) {
+                        "upgrade" -> pendingBundleUpgrade = null
+                        "err" -> showErrDialog = false
+                        "theme" -> showThemeDialog = false
+                        "reinstall" -> showReinstallDialog = false
+                        "downgrade" -> showDowngradeDialog = false
+                        "clearcred" -> showClearCredDialog = false
+                        "log" -> showLogDialog = false
+                        "picker" -> versionPicker = null
+                    }
+                }
+            }
+            dialogs[key] = dd
+            dd.show()
+            dd.window?.setBackgroundDrawable(rounded(pal.bg, 28f))
+            for (w in listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL)) {
+                dd.getButton(w)?.setTextColor(pal.fg)
+            }
+        }
+        return d
+    }
+
+    private fun dismiss(key: String) {
+        val d = dialogs.remove(key) ?: return
+        if (d.isShowing) d.dismiss()
     }
 
     // 用系统浏览器打开外部链接；没有能打开的应用时静默忽略，不让 App 崩溃
     private fun openInBrowser(ctx: android.content.Context, url: String) {
         runCatching {
-            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).let {
-                it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).let {
+                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ctx.startActivity(it)
             }
         }
     }
 
-    @Composable
-    private fun SettingInfoRow(fg: Color, sub: Color, label: String, value: String) {
-        SettingRow(fg = fg) {
-            Text(label, color = fg, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            Text(value, color = sub, fontSize = 12.sp)
-        }
-    }
-
-
-    /** granted = null 表示该开关的状态读不到（厂商私有），只显示入口文案 */
-    @Composable
-    private fun SettingPermRow(fg: Color, sub: Color, label: String, desc: String, granted: Boolean?, onClick: () -> Unit) {
-        SettingRow(fg = fg, onClick = onClick) {
-            Column(Modifier.weight(1f)) {
-                Text(label, color = fg, fontSize = 14.sp)
-                // 名称与说明之间留一点间距，不贴在一起
-                Spacer(Modifier.height(4.dp))
-                Text(desc, color = sub, fontSize = 12.sp)
-            }
-            val text = when (granted) {
-                true -> "已开启"
-                false -> "未开启"
-                null -> "去设置"
-            }
-            // 未开启用主色提醒去开，已开启/仅入口用次要色
-            Text(text, color = if (granted == false) fg else sub, fontSize = 12.sp)
-        }
-    }
-
-    @Composable
-    private fun NavItem(idx: Int, label: String, icon: NavIcon, selected: Boolean, dark: Boolean, onClick: (Int) -> Unit) {
-        val sub = if (dark) Color(0xFF8A8A8A) else Color(0xFF6E6E6E)
-        val selBg = if (dark) Color.White else Color.Black
-        val selFg = if (dark) Color.Black else Color.White
-        val stroke = if (selected) selFg else sub
-        Column(
-            modifier = Modifier
-                .width(58.dp)   // 四个按钮等宽，底栏中点才落在正中
-                .clip(RoundedCornerShape(999.dp))
-                .background(if (selected) selBg else Color.Transparent)
-                .clickable { onClick(idx) }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Canvas(Modifier.size(17.dp)) {
-                val s = size.width / 24f
-                fun pt(x: Float, y: Float) = Offset(x * s, y * s)
-                when (icon) {
-                    NavIcon.Home -> {
-                        // 房子
-                        val path = Path().apply {
-                            moveTo(3f * s, 10.5f * s)
-                            lineTo(12f * s, 3f * s)
-                            lineTo(21f * s, 10.5f * s)
-                            lineTo(21f * s, 21f * s)
-                            lineTo(3f * s, 21f * s)
-                            close()
-                        }
-                        drawPath(path, stroke, style = Stroke(width = 2.dp.toPx()))
-                    }
-                    NavIcon.Term -> {
-                        // 终端
-                        val rRect = RoundRect(rect = Rect(3f * s, 4f * s, 21f * s, 20f * s), cornerRadius = CornerRadius(2f * s, 2f * s))
-                        drawPath(Path().apply { addRoundRect(rRect) }, stroke, style = Stroke(width = 2.dp.toPx()))
-                        drawPath(Path().apply {
-                            moveTo(7f * s, 9f * s); lineTo(11f * s, 12f * s); lineTo(7f * s, 15f * s)
-                        }, stroke, style = Stroke(width = 2.dp.toPx()))
-                        drawLine(stroke, pt(13f, 15f), pt(17f, 15f), strokeWidth = 2.dp.toPx())
-                    }
-                    NavIcon.Hide -> {
-                        // 圆角框 + 中间一横：收起底栏
-                        val rRect = RoundRect(rect = Rect(4f * s, 5.5f * s, 20f * s, 18.5f * s), cornerRadius = CornerRadius(2.5f * s, 2.5f * s))
-                        drawPath(Path().apply { addRoundRect(rRect) }, stroke, style = Stroke(width = 2.dp.toPx()))
-                        drawLine(stroke, pt(9f, 12f), pt(15f, 12f), strokeWidth = 2.dp.toPx())
-                    }
-                    NavIcon.Tune -> {
-                        // 滑杆
-                        drawLine(stroke, pt(4f, 8f), pt(14f, 8f), strokeWidth = 2.dp.toPx())
-                        drawLine(stroke, pt(18f, 8f), pt(20f, 8f), strokeWidth = 2.dp.toPx())
-                        drawCircle(stroke, radius = 2f * s, center = Offset(16f * s, 8f * s), style = Stroke(width = 2.dp.toPx()))
-                        drawLine(stroke, pt(4f, 16f), pt(6f, 16f), strokeWidth = 2.dp.toPx())
-                        drawLine(stroke, pt(10f, 16f), pt(20f, 16f), strokeWidth = 2.dp.toPx())
-                        drawCircle(stroke, radius = 2f * s, center = Offset(8f * s, 16f * s), style = Stroke(width = 2.dp.toPx()))
-                    }
-                }
-            }
-            Text(label, fontSize = 9.sp, color = if (selected) selFg else sub, maxLines = 1, softWrap = false)
-        }
-    }
-
-    @Composable
-    private fun WebScreen(url: String) {
-        val ctx = LocalContext.current
-        // 弹窗配色跟随应用主题
-        val dark = appIsDark()
-        val bg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
-        val fg = if (dark) Color(0xFFFFFFFF) else Color(0xFF000000)
-        var showLog by remember { mutableStateOf(false) }
-        var logText by remember { mutableStateOf("") }
-        val consoleErrors = remember { mutableListOf<String>() }
-        var webViewRef by remember { mutableStateOf<WebView?>(null) }
-        // 布局坏道自愈：页面加载后 html 高度仍为 0（本机 WebView 初始包含块
-        // 卡死）→ 通知 Kotlin 整个销毁重建 WebView 并重载（Soodok 自愈思路）
-        var recreateKey by remember { mutableStateOf(0) }
-        fun refreshLog() {
-            val tail = runCatching {
-                File(layout.tmpDir, "engine.log").readText().takeLast(2000)
-            }.getOrDefault("(无输出)")
-            val jsPart = if (consoleErrors.isEmpty()) "" else "\n==== web console ====\n" + consoleErrors.takeLast(15).joinToString("\n")
-            logText = (tail + jsPart).ifBlank { "(空)" }
-            logText = "==== 浏览器对照地址（复制到浏览器打开，和 WebView 对照）====\n" + url + "\n\n" + logText
-            // WebView View 层物理高度（区分 View 0 高 vs 页面布局塌陷）
-            webViewRef?.let {
-                logText = "==== View 层 ====\nview.height=${it.height}px view.width=${it.width}px contentHeight=${it.contentHeight}px\n\n" + logText
-            }
-            // 只读诊断：不动 CSS、不动 DOM
-            webViewRef?.evaluateJavascript(
-                """
-                (function(){
-                  var out = {};
-                  try {
-                    var root = document.getElementById('root') || document.getElementById('app');
-                    out.chain = 'html:' + document.documentElement.offsetHeight
-                      + ' body:' + (document.body ? document.body.offsetHeight : -1)
-                      + ' root:' + (root ? root.offsetHeight : -1);
-                    var frame = root && root.querySelector('[class*="frame"]');
-                    if (frame) { var r = frame.getBoundingClientRect(); out.frame = Math.round(r.width) + 'x' + Math.round(r.height); }
-                  } catch (e) { out.err = String(e); }
-                  return JSON.stringify(out);
-                })();
-                """.trimIndent(),
-            ) { v -> logText = logText + "\n==== 实时高度 ====\n" + v }
-        }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color(0xFF000000))
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
-        key(recreateKey) {
-        AndroidView(
-            factory = { ctx ->
-                // 原生 FrameLayout 包裹：不让 WebView 直接暴露在 Compose 测量下。
-                // 已知问题类别：WebView 测量高度链路异常时，Android 给页面的
-                // 布局视口高度为 0（CSS 100%/vh 全解析为 0，JS innerHeight 正常），
-                // 与 Soodok（纯原生 View 层级）的差异点即在此。
-                android.widget.FrameLayout(ctx).apply {
-                    layoutParams = android.view.ViewGroup.LayoutParams(
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                    val wv = WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.useWideViewPort = false
-                        settings.loadWithOverviewMode = false
-                        settings.builtInZoomControls = true
-                        settings.displayZoomControls = false
-                        // 新窗口请求（target="_blank" / window.open）走 onCreateWindow，
-                        // 不装这个通道点登录类链接会被 WebView 吞掉直接白屏
-                        settings.setSupportMultipleWindows(true)
-                        // v112：页面不得打开本地文件与内容提供器；不允许 https 页面混入 http 资源
-                        settings.allowFileAccess = false
-                        settings.allowContentAccess = false
-                        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        addJavascriptInterface(object {
-                            @android.webkit.JavascriptInterface
-                            fun onLayoutBroken() {
-                                // 上限 2 次重建，防无限循环
-                                post { if (recreateKey < 2) recreateKey++ }
-                            }
-                        }, "DshMini")
-                        webViewClient = object : WebViewClient() {
-                            // 非 WebUI 域名的 http(s) 链接（如登录 DeepSeek 官网）跳系统浏览器
-                            override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
-                                val u = request.url
-                                // v111：导航记录只留协议/主机/端口/路径，查询串里可能有访问令牌
-                                consoleErrors.add("nav: " + app.dsh.mini.engine.Redactor.url(u))
-                                // v112：本地来源须同时满足主机与端口（只认引擎自己的那个端口）
-                                val isLocal = (u.host == "127.0.0.1" || u.host == "localhost") &&
-                                    u.port == EngineManager.DEFAULT_PORT
-                                if (!isLocal && (u.scheme == "http" || u.scheme == "https")) {
-                                    runCatching {
-                                        android.content.Intent(android.content.Intent.ACTION_VIEW, u).let {
-                                            it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            ctx.startActivity(it)
-                                        }
-                                    }
-                                    return true
-                                }
-                                return false
-                            }
-                            override fun onPageFinished(view: WebView, url: String) {
-                                if (url.startsWith("data:")) return  // 预热页不算
-                                // 零注入原则：不动 CSS、不动 DOM。仅读取诊断 + 坏道检测。
-                                view.evaluateJavascript(
-                                    """
-                                    (function(){
-                                      setTimeout(function(){
-                                        var out = {};
-                                        try {
-                                          out.vw = window.innerWidth + 'x' + window.innerHeight;
-                                          var root = document.getElementById('root') || document.getElementById('app') || document.body;
-                                          out.rootKids = root ? root.children.length : -1;
-                                          var vis = [];
-                                          var els = root.querySelectorAll('*');
-                                          for (var i = 0; i < els.length && vis.length < 14; i++) {
-                                            var el = els[i];
-                                            var r = el.getBoundingClientRect();
-                                            if (r.width < 2 && r.height < 2) continue;
-                                            var cs = getComputedStyle(el);
-                                            vis.push(el.tagName + '.' + String(el.className || '').split(' ')[0].slice(0, 24)
-                                              + ' [' + Math.round(r.x) + ',' + Math.round(r.y) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ']'
-                                              + ' ' + cs.position + ' fz=' + cs.fontSize);
-                                          }
-                                          out.vis = vis.length ? vis.join(' | ') : '(无可见元素)';
-                                          out.chain = ['html:' + document.documentElement.offsetHeight,
-                                            'body:' + (document.body ? document.body.offsetHeight : -1),
-                                            'root:' + (root ? root.offsetHeight : -1)].join(' ');
-                                          if (document.documentElement.offsetHeight === 0
-                                              && window.innerHeight > 0 && window.DshMini) {
-                                            window.DshMini.onLayoutBroken();
-                                          }
-                                        } catch (e) { out.err = String(e); }
-                                        window.AndroidDiag = JSON.stringify(out);
-                                      }, 2500);
-                                    })();
-                                    """.trimIndent(),
-                                    null,
-                                )
-                            }
-                            override fun onReceivedError(view: WebView, req: android.webkit.WebResourceRequest, err: android.webkit.WebResourceError) {
-                                consoleErrors.add("load: ${err.description} " + app.dsh.mini.engine.Redactor.url(req.url))
-                            }
-                        }
-                        var toastCount = 0
-                        webChromeClient = object : WebChromeClient() {
-                            // 网页请求选择文件（输入框的「文件」入口）：默认实现直接返回 false，
-                            // 系统选择器不会被调起，表现为"点了没反应"
-                            override fun onShowFileChooser(
-                                webView: WebView,
-                                filePathCallback: android.webkit.ValueCallback<Array<Uri>>,
-                                fileChooserParams: FileChooserParams,
-                            ): Boolean {
-                                // 上一次还没回调的先收尾，避免网页一直等
-                                fileChooserCallback?.onReceiveValue(null)
-                                fileChooserCallback = filePathCallback
-                                val intent = fileChooserParams.createIntent()
-                                    .addCategory(Intent.CATEGORY_OPENABLE)
-                                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
-                                runCatching { fileChooser.launch(intent) }
-                                    .onFailure {
-                                        fileChooserCallback = null
-                                        filePathCallback.onReceiveValue(null)
-                                    }
-                                return true
-                            }
-                            // target="_blank" / window.open：用临时 WebView 接住首次导航
-                            // 拿到目标 URL 后转系统浏览器（吃掉新窗口，不留在容器内）
-                            override fun onCreateWindow(
-                                view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message,
-                            ): Boolean {
-                                val tmp = WebView(view.context)
-                                // v112：临时 WebView 只用来接住一次导航，交出去之后立即销毁
-                                var disposed = false
-                                fun dispose(w: WebView) {
-                                    if (disposed) return
-                                    disposed = true
-                                    w.post { runCatching { w.destroy() } }
-                                }
-                                tmp.webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(v: WebView, request: android.webkit.WebResourceRequest): Boolean {
-                                        val u = request.url
-                                        if (u.scheme == "http" || u.scheme == "https") {
-                                            runCatching {
-                                                android.content.Intent(android.content.Intent.ACTION_VIEW, u).let {
-                                                    it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                    ctx.startActivity(it)
-                                                }
-                                            }
-                                        }
-                                        dispose(v)
-                                        return true  // 一律吞掉：外部浏览器已接手 / 本地链接不另开窗口
-                                    }
-                                }
-                                // 新窗口没有发生导航时（如 about:blank）上面不会触发，兜底定时销毁
-                                tmp.postDelayed({ dispose(tmp) }, 5000)
-                                (resultMsg.obj as WebView.WebViewTransport).webView = tmp
-                                resultMsg.sendToTarget()
-                                return true
-                            }
-                            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                                    val msg = message.message()
-                                    consoleErrors.add("js: ${msg.take(300)}")
-                                    // 上游 deepseek-account 已知 bug：平台 WAF 403 拦 GET
-                                    // （官方仓库 #11601 未修），只影响账号面板，不影响推理。
-                                    // 纯噪音不弹 toast，只留 LOG 供诊断。
-                                    val noise = msg.startsWith("[deepseek-account]") || msg.contains("account read failed")
-                                    if (!noise && toastCount < 3) {
-                                        toastCount++
-                                        android.widget.Toast.makeText(
-                                            ctx,
-                                            "web: ${msg.take(180)}",
-                                            android.widget.Toast.LENGTH_LONG,
-                                        ).show()
-                                    }
-                                }
-                                return true
-                            }
-                        }
-                        // Soodok 式预热：用真实尺寸的占位页（about:blank 不走正常
-                        // 视口初始化），让 Blink 在正确尺寸下完成 ICB 初始化
-                        loadData(
-                            "<!DOCTYPE html><html><body style='height:100vh;margin:0'>warmup</body></html>",
-                            "text/html", "utf-8",
-                        )
-                        // 等 View 有尺寸且预热完成后加载真正的 WebUI
-                        fun loadWhenSized(w: WebView, target: String, tries: Int) {
-                            if (w.height > 0) {
-                                // 显式把测得的物理高度钉死到 WebView 的布局参数上，
-                                // 绕开 Compose 测量链对 WebView 的间接影响
-                                (w.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
-                                    if (lp.height != w.height) lp.height = w.height
-                                }
-                                w.requestLayout()
-                                w.postDelayed({ w.loadUrl(target) }, 120)
-                                return
-                            }
-                            if (tries <= 0) { w.loadUrl(target); return }
-                            w.postDelayed({ loadWhenSized(w, target, tries - 1) }, 60)
-                        }
-                        post { loadWhenSized(this, url, 50) }
-                        webViewRef = this
-                    }
-                    addView(wv, android.widget.FrameLayout.LayoutParams(
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    ))
-                }
-            },
-            // 网页始终铺满整屏，不留底栏位置：底栏层级高于网页，展开时直接盖在网页上
-            modifier = Modifier.fillMaxSize(),
-            // 只在页面不在目标地址时加载：Compose 重组时反复 loadUrl 会把
-            // dsh 界面重置回 "Loading plugins…" 加载画面（v15 黑屏卡死的根源）
-            update = { _ ->
-                // factory 的顶层 View 是 FrameLayout，真正的加载都走 webViewRef
-                val wv = webViewRef
-                if (wv != null) {
-                    val cur = wv.url
-                    val notLoaded = cur == null || cur.startsWith("data:") || cur == "about:blank" ||
-                        !cur.startsWith(url.substringBefore("&token="))
-                    if (wv.height > 0 && notLoaded) {
-                        wv.loadUrl(url)
-                    }
-                }
-            }
-        )
-        }
-        // v59：运行态右上角的「LOG」悬浮按钮按宝宝要求移除（遮挡 dsh 界面）。
-        // 引擎日志仍照常写入 engine.err.log / engine.out.log，需要时由 dsh 内的 AI 读取。
-        // 日志对话框本身保留，便于日后换个入口再接。
-        }
-        if (showLog) {
-            AlertDialog(
-                containerColor = bg,
-                titleContentColor = fg,
-                textContentColor = fg,
-                onDismissRequest = { showLog = false },
-                confirmButton = {
-                    Row {
-                        TextButton(onClick = { copyToClipboard(ctx, "引擎日志", logText) }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("复制全文") }
-                        TextButton(onClick = { showLog = false }, colors = ButtonDefaults.textButtonColors(contentColor = fg)) { Text("关闭") }
-                    }
-                },
-                title = { Text("引擎日志") },
-                text = {
-                    Text(
-                        logText,
-                        fontSize = 11.sp,
-                        modifier = Modifier.verticalScroll(rememberScrollState()).height(420.dp),
-                    )
-                },
-            )
-        }
+    companion object {
+        private const val MATCH_PARENT = ViewGroup.LayoutParams.MATCH_PARENT
+        private const val WRAP_CONTENT = ViewGroup.LayoutParams.WRAP_CONTENT
     }
 }
