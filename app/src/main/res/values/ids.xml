@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 对话框内部控件的查找编号（代码里生成，不在布局文件里） -->
+    <item name="dialog_list" type="id" />
+    <item name="dialog_message" type="id" />
+</resources>
