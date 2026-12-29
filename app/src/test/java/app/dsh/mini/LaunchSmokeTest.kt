@@ -122,6 +122,26 @@ class LaunchSmokeTest {
                 set(act, "showErrDialog", true)
                 set(act, "showErrDialog", false)
                 set(act, "lastError", null)
+
+                // 版本选择弹窗：刷新多次列表不得变长；只能有一个圆钮选中；点圆钮=选中并关闭
+                set(act, "versionPicker", "DSH 内核")
+                val picker = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+                assertNotNull("版本选择弹窗应能弹出（版本清单应已加载）", picker)
+                assertTrue(picker!!.isShowing)
+                run {
+                    val list = picker.findViewById<LinearLayout>(R.id.dialog_list)!!
+                    val n = list.childCount
+                    assertTrue("版本列表应有内容", n > 0)
+                    set(act, "permTick", 2)
+                    set(act, "configOrigin", "再次刷新")
+                    assertEquals("刷新后版本列表不得变长", n, org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+                        .findViewById<LinearLayout>(R.id.dialog_list)!!.childCount)
+                    val radios = (0 until n).map { (list.getChildAt(it) as LinearLayout).getChildAt(0) as android.widget.RadioButton }
+                    assertEquals("只能有一项选中", 1, radios.count { it.isChecked })
+                    radios[n - 1].performClick()
+                    idle()
+                    assertTrue("点圆钮后弹窗应关闭", !picker.isShowing)
+                }
         }
         controller.pause().stop().destroy()
     }

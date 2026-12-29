@@ -1667,24 +1667,29 @@ class MainActivity : ComponentActivity() {
         if (showThemeDialog) {
             val d = dlg("theme", pal, "主题设置", null, positive = "关闭" to { showThemeDialog = false })
             val list = d.findViewById<LinearLayout>(R.id.dialog_list) ?: return
+            // 每次刷新都重建列表（先清空），否则会在同一个列表里不断追加
+            list.removeAllViews()
             for ((mode, label) in listOf("light" to "白色", "dark" to "黑色", "system" to "跟随系统")) {
+                val choose = {
+                    themeMode = mode
+                    getSharedPreferences("dsh_settings", MODE_PRIVATE).edit().putString("theme_mode", mode).apply()
+                    showThemeDialog = false
+                }
                 val r = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(0, dp(4f), 0, dp(4f))
                     isClickable = true
-                    setOnClickListener {
-                        themeMode = mode
-                        getSharedPreferences("dsh_settings", MODE_PRIVATE).edit().putString("theme_mode", mode).apply()
-                        showThemeDialog = false
-                    }
+                    setOnClickListener { choose() }
                 }
+                // 圆钮自己也要响应点击（与整行同一动作）
                 r.addView(RadioButton(this).apply {
                     buttonTintList = ColorStateList(
                         arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
                         intArrayOf(pal.fg, pal.sub),
                     )
                     isChecked = themeMode == mode
+                    setOnClickListener { choose() }
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
                 r.addView(text(label, 14f, pal.fg), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8f) })
                 list.addView(r)
@@ -1738,30 +1743,35 @@ class MainActivity : ComponentActivity() {
             val current = if (which == "Node.js") (chosenNode(cfg) ?: cfg.node.first()).version else (chosenDsh(cfg) ?: cfg.dsh.first()).version
             val d = dlg("picker", pal, which, null, positive = "关闭" to { versionPicker = null }, listMaxDp = 360f)
             val list = d.findViewById<LinearLayout>(R.id.dialog_list) ?: return
+            // 每次刷新都重建列表（先清空），否则会在同一个列表里不断追加
+            list.removeAllViews()
             for (v in versions) {
+                val choose = {
+                    if (which == "Node.js") pickNode(v) else {
+                        val rtReady = uiState != UiState.NotInstalled && uiState != UiState.Installing
+                        val installedDsh = if (rtReady) rtVersions?.dsh else null
+                        if (installedDsh != null && RuntimeInstaller.compareVersions(installedDsh, v) > 0) {
+                            pendingDowngrade = v
+                            showDowngradeDialog = true
+                        } else pickDsh(v)
+                    }
+                    versionPicker = null
+                }
                 val r = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(0, dp(2f), 0, dp(2f))
                     isClickable = true
-                    setOnClickListener {
-                        if (which == "Node.js") pickNode(v) else {
-                            val rtReady = uiState != UiState.NotInstalled && uiState != UiState.Installing
-                            val installedDsh = if (rtReady) rtVersions?.dsh else null
-                            if (installedDsh != null && RuntimeInstaller.compareVersions(installedDsh, v) > 0) {
-                                pendingDowngrade = v
-                                showDowngradeDialog = true
-                            } else pickDsh(v)
-                        }
-                        versionPicker = null
-                    }
+                    setOnClickListener { choose() }
                 }
+                // 圆钮自己也要响应点击（与整行同一动作）：否则点圆钮只是勾选，不选中也不关闭
                 r.addView(RadioButton(this).apply {
                     buttonTintList = ColorStateList(
                         arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
                         intArrayOf(pal.fg, pal.sub),
                     )
                     isChecked = v == current
+                    setOnClickListener { choose() }
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
                 r.addView(text(v, 14f, pal.fg), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8f) })
                 list.addView(r)
