@@ -78,7 +78,7 @@ object RuntimeConfig {
 
     private const val RELEASE_URL = "https://github.com/zhizhicat/DSH-Mini/releases/download"
     /** 加速镜像（前缀 + 原地址）：读配置时直连在前、镜像在后依次尝试 */
-    private val MIRRORS = listOf("https://gh-proxy.com/", "https://gh-proxy.org/", "https://ghproxy.net/")
+    private val MIRRORS = listOf("https://gh-proxy.com/", "https://ghproxy.net/")
 
     private fun configUrls(tag: String): List<String> =
         listOf("$RELEASE_URL/$tag/config.json") + MIRRORS.map { it + RELEASE_URL + "/" + tag + "/config.json" }
@@ -353,7 +353,7 @@ object RuntimeConfig {
 
     val REPO_GROUPS = listOf(
         SourceGroup("github", "GitHub 直连", listOf("github.com", "raw.githubusercontent.com")),
-        SourceGroup("gh-proxy", "gh-proxy 镜像", listOf("gh-proxy.com", "gh-proxy.org", "ghproxy.net")),
+        SourceGroup("gh-proxy", "gh-proxy 镜像", listOf("gh-proxy.com", "ghproxy.net")),
     )
 
     fun groupById(id: String): SourceGroup? = REPO_GROUPS.firstOrNull { it.id == id }
@@ -369,7 +369,7 @@ object RuntimeConfig {
 
     private fun labelOfHost(host: String): String = when (host) {
         "github.com", "raw.githubusercontent.com" -> "GitHub 直连"
-        "gh-proxy.com", "gh-proxy.org", "ghproxy.net" -> "gh-proxy 镜像"
+        "gh-proxy.com", "ghproxy.net" -> "gh-proxy 镜像"
         "cdn.jsdelivr.net" -> "jsDelivr"
         "registry.npmmirror.com" -> "npmmirror"
         "mirrors.huaweicloud.com" -> "华为云"

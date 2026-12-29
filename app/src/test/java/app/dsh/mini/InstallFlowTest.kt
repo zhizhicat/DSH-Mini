@@ -24,7 +24,6 @@ class InstallFlowTest {
     private val urls = listOf(
         "https://github.com/a/bundle.tar.gz",
         "https://gh-proxy.com/https://github.com/a/bundle.tar.gz",
-        "https://gh-proxy.org/https://github.com/a/bundle.tar.gz",
         "https://ghproxy.net/https://github.com/a/bundle.tar.gz",
     )
 
@@ -59,7 +58,7 @@ class InstallFlowTest {
 
     @Test
     fun pinnedGroupRacesOnlyInsideTheGroup() {
-        val gh = setOf("gh-proxy.com", "gh-proxy.org", "ghproxy.net")
+        val gh = setOf("gh-proxy.com", "ghproxy.net")
         // 组内三个域名、竞速总是返回最后一个：选到的只能是镜像，不会是 GitHub 直连
         val order = RuntimeInstaller.SourceOrder(urls, gh) { it.last() }
         val first = order.next()!!
@@ -84,10 +83,9 @@ class InstallFlowTest {
 
     @Test
     fun hostsBelongToGroupsAndOldChoicesMapOver() {
-        assertEquals("gh-proxy", RuntimeConfig.groupIdOfHost("gh-proxy.org"))
         assertEquals("gh-proxy", RuntimeConfig.groupIdOfHost("ghproxy.net"))
         assertEquals("GitHub 直连", RuntimeConfig.labelOf("https://github.com/x/y"))
-        assertEquals("gh-proxy 镜像", RuntimeConfig.labelOf("https://gh-proxy.org/https://github.com/x/y"))
+        assertEquals("gh-proxy 镜像", RuntimeConfig.labelOf("https://ghproxy.net/https://github.com/x/y"))
         // npm 源没有分组：按域名各自成组，名字不变
         assertEquals("registry.npmmirror.com", RuntimeConfig.groupIdOfHost("registry.npmmirror.com"))
         assertEquals("npmmirror", RuntimeConfig.labelOf("https://registry.npmmirror.com"))
