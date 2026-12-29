@@ -30,6 +30,30 @@ object InstallBus {
     @Volatile var running = false
     @Volatile var progress = 0f
     @Volatile var stage = ""
+
+    /** 一个阶段的名字与耗时（毫秒） */
+    class StageMark(var name: String, var ms: Long)
+
+    /** 阶段耗时（v116-beta2）：每次换阶段记一笔；括号里的计数变化（如「解压运行时（N 个文件）」）算同一个阶段 */
+    private val marks = mutableListOf<StageMark>()
+    private var currentMark: StageMark? = null
+    private var currentSince = 0L
+
+    fun markStage(name: String, now: Long = System.currentTimeMillis()) = synchronized(marks) {
+        val cur = currentMark
+        if (cur != null && cur.name.substringBefore('（') == name.substringBefore('（')) { cur.name = name; return@synchronized }
+        cur?.let { it.ms = now - currentSince }
+        currentMark = StageMark(name, 0).also { marks.add(it) }
+        currentSince = now
+    }
+
+    /** 到目前为止各阶段的耗时（正在进行的阶段算到此刻） */
+    fun stageMarks(now: Long = System.currentTimeMillis()): List<StageMark> = synchronized(marks) {
+        currentMark?.let { it.ms = now - currentSince }
+        marks.toList()
+    }
+
+    fun resetStages() = synchronized(marks) { marks.clear(); currentMark = null }
     /** 界面监听（只在主线程读写） */
     var listener: ((Event) -> Unit)? = null
 
@@ -73,6 +97,7 @@ class InstallService : Service() {
             InstallBus.running = true
             InstallBus.progress = 0f
             InstallBus.stage = "准备中"
+            InstallBus.resetStages()
             context.startForegroundService(Intent(context, InstallService::class.java).putExtra(EXTRA_KIND, kind))
         }
 
@@ -146,6 +171,7 @@ class InstallService : Service() {
     }
 
     private fun onStage(s: String) {
+        InstallBus.markStage(s)
         InstallBus.publish(0f, s)
         notifyProgress(InstallBus.progress, s)
     }

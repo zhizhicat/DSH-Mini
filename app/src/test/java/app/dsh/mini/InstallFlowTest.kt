@@ -11,6 +11,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import app.dsh.mini.engine.CrashLog
+import app.dsh.mini.engine.InstallBus
 import app.dsh.mini.engine.RuntimeConfig
 import app.dsh.mini.engine.RuntimeInstaller
 
@@ -98,6 +99,22 @@ class InstallFlowTest {
     fun raceWithEverythingExcludedIsNull() {
         // 全部被排除：不发起任何探测，直接返回 null
         assertNull(RuntimeConfig.race(urls, exclude = urls.toSet()))
+    }
+
+    /** 阶段耗时（v116-beta2）：括号里的计数变化并入同一阶段；换阶段时结清上一段 */
+    @Test
+    fun stageMarksMergeCountersAndCloseOnSwitch() {
+        InstallBus.resetStages()
+        InstallBus.markStage("准备中", now = 0)
+        InstallBus.markStage("下载运行时（gh-proxy.com）", now = 1000)
+        InstallBus.markStage("下载运行时（gh-proxy.com，4 段同时）", now = 2000)
+        InstallBus.markStage("解压运行时", now = 5000)
+        InstallBus.markStage("解压运行时（12 个文件）", now = 6000)
+        val marks = InstallBus.stageMarks(now = 9000)
+        assertEquals(
+            listOf("准备中" to 1000L, "下载运行时（gh-proxy.com，4 段同时）" to 4000L, "解压运行时（12 个文件）" to 4000L),
+            marks.map { it.name to it.ms },
+        )
     }
 
     @Test

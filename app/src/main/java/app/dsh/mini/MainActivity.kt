@@ -1653,11 +1653,26 @@ class MainActivity : ComponentActivity() {
             "阶段：$stage    进度：${(progress * 100).toInt()}%\n" +
                 "npm 段：${RuntimeInstaller.npmPhase}    已下载：${RuntimeInstaller.npmFetched}    已解包/总数：${RuntimeInstaller.npmAdded}/${RuntimeInstaller.npmTotal}\n\n"
         } else ""
-        return head + files.joinToString("\n\n") { f ->
+        return head + stageTiming() + files.joinToString("\n\n") { f ->
             "==== ${f.name} ====\n" + runCatching {
                 f.readText().trim().takeLast(3000).ifBlank { "(空)" }
             }.getOrDefault("(不存在)")
         }
+    }
+
+    /** 阶段耗时（v116-beta2）：安装报告里每次安装各用了几秒；运行时包下载一行附分段数与平均速度 */
+    private fun stageTiming(): String {
+        val marks = InstallBus.stageMarks()
+        if (marks.isEmpty()) return ""
+        val lines = marks.map { m ->
+            val sec = m.ms / 1000.0
+            val extra = if (m.name.startsWith("下载运行时") && RuntimeInstaller.bundleBytes > 0 && m.ms > 0) {
+                val mbps = RuntimeInstaller.bundleBytes / 1048576.0 / sec
+                "    ${RuntimeInstaller.bundleSegments} 段，平均 ${"%.1f".format(mbps)} MB/s"
+            } else ""
+            "${m.name}    ${"%.1f".format(sec)}s$extra"
+        }
+        return "==== 阶段耗时 ====\n" + lines.joinToString("\n") + "\n\n"
     }
 
     private fun openLog(title: String, files: List<File>, live: Boolean = false) {

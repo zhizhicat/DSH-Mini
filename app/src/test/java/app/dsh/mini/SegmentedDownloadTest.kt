@@ -56,7 +56,7 @@ class SegmentedDownloadTest {
     /** [fresh]=false：保留上一轮的 .part 与断点记录，用来测续传 */
     private fun run(data: ByteArray, fake: Fake, part: File, meta: File, expected: Long = data.size.toLong(), segments: Int = 4, minSeg: Long = 1024, fresh: Boolean = true): Boolean {
         if (fresh) { part.delete(); meta.delete() }
-        return SegmentedDownload(segments, minSeg, fake).download("https://x/y", part, meta, "t", expected, 1L shl 30) {}
+        return SegmentedDownload(segments, minSeg, fake).download("https://x/y", part, meta, "t", expected, 1L shl 30, {})
     }
 
     @Test
@@ -172,7 +172,7 @@ class SegmentedDownloadTest {
         }
         val part = tmp("g.part"); val meta = File(part.parentFile, "g.json")
         try {
-            SegmentedDownload(4, 1024, fake).download("https://x/y", part, meta, "t", d.size.toLong(), 1L shl 30) {}
+            SegmentedDownload(4, 1024, fake).download("https://x/y", part, meta, "t", d.size.toLong(), 1L shl 30, {})
             fail("某一段连不上应当整体报错")
         } catch (e: IOException) {
             assertEquals("connection reset", e.message)

@@ -278,10 +278,11 @@ object RuntimeInstaller {
      */
     private fun downloadResumable(
         l: Layout, tag: String, url: String, part: File, meta: JSONObject?, expected: Long, onFraction: (Double) -> Unit,
+        onStart: (Long, Int) -> Unit,
     ): Boolean {
         val cap = if (expected > 0) expected else RuntimeConfig.MAX_DOWNLOAD_BYTES
         return SegmentedDownload().download(
-            url, part, File(l.tmpDir, "runtime-bundle.part.json"), tag, expected, cap, onFraction,
+            url, part, File(l.tmpDir, "runtime-bundle.part.json"), tag, expected, cap, onFraction, onStart,
         )
     }
 
@@ -326,7 +327,12 @@ object RuntimeInstaller {
                         val m = partMeta(l, sel.bundleTag)
                         val have = if (m != null && part.isFile) downloadedBytes(m) else 0L
                         onStage(if (have > 0) "继续下载运行时（${RuntimeConfig.labelOf(src)}，已有 $have 字节）" else "下载运行时（${RuntimeConfig.labelOf(src)}）")
-                        resumed = downloadResumable(l, sel.bundleTag, src, part, m, sel.bundleSize, onDownloadProgress)
+                        resumed = downloadResumable(l, sel.bundleTag, src, part, m, sel.bundleSize, onDownloadProgress) { total, n ->
+                            // v116-beta2：定下分段数后把阶段文字补全（同一个阶段，耗时记录会并进去）
+                            bundleSegments = n
+                            bundleBytes = total
+                            onStage(if (n > 1) "下载运行时（${RuntimeConfig.labelOf(src)}，$n 段同时）" else "下载运行时（${RuntimeConfig.labelOf(src)}，单连接）")
+                        }
                         // 下载后、解压前核对内容：长度与 SHA-256 都要与已签名配置里写的一致，否则丢弃并换下一个源
                         onStage("核对运行时包")
                         verifyDownload(part, sel.bundleSize, sel.bundleSha256, "运行时包")
@@ -632,6 +638,11 @@ object RuntimeInstaller {
 
     /** 诊断页实时日志头部展示的 npm 安装实时状态 */
     var npmPhase = "idle"   // idle | dry-run | install
+    /** 内核安装里「下载压缩包」一段在进度里占的份额（其余是解包），见 installProgress */
+    const val NPM_DOWNLOAD_SHARE = 0.875
+    /** 运行时包下载的实测信息（v116-beta2，供安装报告）：分段数、用时、字节数 */
+    @Volatile var bundleSegments = 0
+    @Volatile var bundleBytes = 0L
     var npmTotal = -1       // 预解析得到的总包数（-1 = 尚未解析完）
     var npmAdded = 0        // 正式安装已解包的 add 行计数
     var npmFetched = 0      // 正式安装已下载的压缩包计数（stderr 的 .tgz 抓取行）
@@ -737,7 +748,9 @@ object RuntimeInstaller {
                 if (total <= 0) return
                 val f = fetched.get().coerceAtMost(total).toDouble()
                 val a = added.get().coerceAtMost(total).toDouble()
-                onNpmProgress((f + a) / (2.0 * total))
+                // v116-beta2：下载段占内核安装的 0→87.5%（进度环 60%→95%），解包段占 95%→100%。
+                // 解包计数目前数不出来（add 行为 0），环会停在 95% 等装完跳到 100%。
+                onNpmProgress((f * NPM_DOWNLOAD_SHARE + a * (1 - NPM_DOWNLOAD_SHARE)) / total)
             }
             onStage("下载内核依赖包（0/$total）")
             val npmProc = ProcessBuilder(npmBaseArgs(l, registry) + listOf(

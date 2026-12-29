@@ -80,6 +80,8 @@ internal class SegmentedDownload(
     fun download(
         url: String, part: File, metaFile: File, tag: String, expected: Long, cap: Long,
         onFraction: (Double) -> Unit,
+        /** 定下总长与分段数后回调一次（源不认分段时段数为 1） */
+        onStart: (total: Long, segments: Int) -> Unit = { _, _ -> },
     ): Boolean {
         val saved = readMeta(metaFile, tag, part)
         val total: Long
@@ -98,6 +100,7 @@ internal class SegmentedDownload(
             val resp = connect.connect(url, 0, null)
             if (resp.code == 200) {
                 // 源不认 Range：单连接从头下
+                onStart(expected, 1)
                 return singleStream(resp, part, expected, cap, onFraction)
             }
             if (resp.code != 206) throw IOException("download failed: HTTP ${resp.code}")
@@ -118,6 +121,7 @@ internal class SegmentedDownload(
             return download(url, part, metaFile, tag, expected, cap, onFraction)
         }
         if (segs.isEmpty()) segs = LongArray(n)
+        onStart(total, n)
         val done = AtomicLongArray(segs)
         val state = JSONArray().apply { segs.forEach { put(it) } }
         progress.set(segs.sum())
