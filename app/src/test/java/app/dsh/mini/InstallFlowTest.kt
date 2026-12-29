@@ -1,0 +1,123 @@
+package app.dsh.mini
+
+import android.content.Context
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import app.dsh.mini.engine.CrashLog
+import app.dsh.mini.engine.RuntimeConfig
+import app.dsh.mini.engine.RuntimeInstaller
+
+/**
+ * 下载链路（v115）自检：先锋源竞速与失败剔除、崩溃记录落盘。全部用假的探测结果，不碰网络。
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class InstallFlowTest {
+
+    private val urls = listOf(
+        "https://github.com/a/bundle.tar.gz",
+        "https://gh-proxy.com/https://github.com/a/bundle.tar.gz",
+        "https://gh-proxy.org/https://github.com/a/bundle.tar.gz",
+        "https://ghproxy.net/https://github.com/a/bundle.tar.gz",
+    )
+
+    /** 假探测：按调用方给的「谁先响应」返回；没给就返回传入列表的第一个 */
+    private fun racer(first: String) = { candidates: List<String> -> candidates.firstOrNull { it == first } ?: candidates.firstOrNull() }
+
+    @Test
+    fun firstResponderWinsAndFailureExcludesIt() {
+        val order = RuntimeInstaller.SourceOrder(urls, null, racer("https://ghproxy.net/https://github.com/a/bundle.tar.gz"))
+        assertEquals("ghproxy.net", order.next()?.let { RuntimeConfig.hostOf(it) })
+        // 再调 next() 不重新探测，仍是当前源
+        assertEquals("ghproxy.net", order.next()?.let { RuntimeConfig.hostOf(it) })
+
+        // 先锋失败：剔除它，重新探测剩下的，不会再选到它
+        order.fail()
+        assertEquals("ghproxy.net", order.failedHosts.single())
+        val second = order.next()!!
+        assertTrue(RuntimeConfig.hostOf(second) !in order.failedHosts)
+
+        // 后面的源一个个失败，每次都换到一个还没失败过的
+        while (true) {
+            order.fail()
+            val next = order.next() ?: break
+            assertTrue(RuntimeConfig.hostOf(next) !in order.failedHosts)
+        }
+
+        // 全部失败：没有源可用
+        order.fail()
+        assertNull(order.next())
+        assertEquals(urls.size, order.failedHosts.size)
+    }
+
+    @Test
+    fun pinnedGroupRacesOnlyInsideTheGroup() {
+        val gh = setOf("gh-proxy.com", "gh-proxy.org", "ghproxy.net")
+        // 组内三个域名、竞速总是返回最后一个：选到的只能是镜像，不会是 GitHub 直连
+        val order = RuntimeInstaller.SourceOrder(urls, gh) { it.last() }
+        val first = order.next()!!
+        assertTrue(RuntimeConfig.hostOf(first) in gh)
+        // 镜像一个个失败后被剔除，仍在组内换下一个；组全失败就不再有源
+        repeat(gh.size) { order.next()?.let { assertTrue(RuntimeConfig.hostOf(it) in gh) }; order.fail() }
+        assertNull(order.next())
+        assertEquals(gh, order.failedHosts)
+    }
+
+    @Test
+    fun pinnedNpmHostSkipsTheRace() {
+        var raced = 0
+        val reg = listOf("https://registry.npmmirror.com", "https://registry.npmjs.org")
+        val order = RuntimeInstaller.SourceOrder(reg, setOf("registry.npmjs.org")) { raced++; it.first() }
+        assertEquals("https://registry.npmjs.org", order.next())
+        assertEquals(0, raced)
+        // 唯一候选失败后没有别的源：不越界去用别的 npm 源
+        order.fail()
+        assertNull(order.next())
+    }
+
+    @Test
+    fun hostsBelongToGroupsAndOldChoicesMapOver() {
+        assertEquals("gh-proxy", RuntimeConfig.groupIdOfHost("gh-proxy.org"))
+        assertEquals("gh-proxy", RuntimeConfig.groupIdOfHost("ghproxy.net"))
+        assertEquals("GitHub 直连", RuntimeConfig.labelOf("https://github.com/x/y"))
+        assertEquals("gh-proxy 镜像", RuntimeConfig.labelOf("https://gh-proxy.org/https://github.com/x/y"))
+        // npm 源没有分组：按域名各自成组，名字不变
+        assertEquals("registry.npmmirror.com", RuntimeConfig.groupIdOfHost("registry.npmmirror.com"))
+        assertEquals("npmmirror", RuntimeConfig.labelOf("https://registry.npmmirror.com"))
+    }
+
+    @Test
+    fun raceWithEverythingExcludedIsNull() {
+        // 全部被排除：不发起任何探测，直接返回 null
+        assertNull(RuntimeConfig.race(urls, exclude = urls.toSet()))
+    }
+
+    @Test
+    fun crashRecordIsWrittenAndMarkedRead() {
+        val ctx: Context = RuntimeEnvironment.getApplication()
+        val dir = CrashLog.dir(ctx.filesDir).apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        try {
+            CrashLog.install(RuntimeEnvironment.getApplication())
+            Thread.getDefaultUncaughtExceptionHandler()!!.uncaughtException(Thread.currentThread(), IllegalStateException("boom"))
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
+        }
+        val f = CrashLog.unread(ctx)
+        assertNotNull(f)
+        val text = f!!.readText()
+        assertTrue(text.contains("IllegalStateException"))
+        assertTrue(text.contains("boom"))
+        assertEquals(1, CrashLog.all(ctx).size)
+        CrashLog.markRead(f)
+        assertNull(CrashLog.unread(ctx))
+    }
+}

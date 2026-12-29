@@ -21,7 +21,8 @@ private fun dp(ctx: Context, v: Float): Float = v * ctx.resources.displayMetrics
  */
 class StatusRingView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
 
-    enum class Mode { Empty, Progress, Spin, Full }
+    /** Flow：只画进度弧本身，让它明暗呼吸——用于进度暂时不走但仍在干活的阶段；环上始终只有一段弧，不会和进度混淆 */
+    enum class Mode { Empty, Progress, Flow, Spin, Full }
 
     var mode = Mode.Empty
         set(v) { field = v; updateSpin(); invalidate() }
@@ -49,7 +50,7 @@ class StatusRingView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet
     private var lastTick = 0L
 
     private fun updateSpin() {
-        val want = mode == Mode.Spin
+        val want = mode == Mode.Spin || mode == Mode.Flow
         if (want == spinning) return
         spinning = want
         removeCallbacks(spinner)
@@ -72,6 +73,14 @@ class StatusRingView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet
             Mode.Progress -> {
                 paint.color = ringColor
                 c.drawArc(oval, -90f, 360f * progress.coerceIn(0f, 1f), false, paint)
+            }
+            Mode.Flow -> {
+                // 呼吸：1.4 秒一个周期，透明度在 110~255 之间来回
+                val phase = (System.currentTimeMillis() % 1400L) / 1400f
+                paint.color = ringColor
+                paint.alpha = (182 + 73 * Math.sin(phase * 2 * Math.PI)).toInt().coerceIn(110, 255)
+                c.drawArc(oval, -90f, 360f * progress.coerceIn(0f, 1f), false, paint)
+                paint.alpha = 255
             }
             Mode.Spin -> {
                 c.save()

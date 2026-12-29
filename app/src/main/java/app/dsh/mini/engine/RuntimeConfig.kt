@@ -74,11 +74,11 @@ object RuntimeConfig {
     private const val PUBKEY_ASSET = "config-pubkey.pem"
 
     /** 这份配置所在的 Release（发新版若带了新配置，改成新的标签；APK 内置的默认配置也来自这个 Release） */
-    const val CONFIG_RELEASE = "0.0.1-v110"
+    const val CONFIG_RELEASE = "0.0.1-v115"
 
     private const val RELEASE_URL = "https://github.com/zhizhicat/DSH-Mini/releases/download"
-    /** 加速镜像：直连失败时依次尝试（前缀 + 原地址） */
-    private val MIRRORS = listOf("https://gh-proxy.com/", "https://ghproxy.net/")
+    /** 加速镜像（前缀 + 原地址）：读配置时直连在前、镜像在后依次尝试 */
+    private val MIRRORS = listOf("https://gh-proxy.com/", "https://gh-proxy.org/", "https://ghproxy.net/")
 
     private fun configUrls(tag: String): List<String> =
         listOf("$RELEASE_URL/$tag/config.json") + MIRRORS.map { it + RELEASE_URL + "/" + tag + "/config.json" }
@@ -156,26 +156,85 @@ object RuntimeConfig {
         FetchResult.Failed("config pointer did not settle")
     }
 
-    private data class Fetched(val config: Config, val text: String, val release: String, val url: String)
+    /** 读到的一份配置：解析结果、原文、所在 Release、来路地址 */
+    data class Fetched(val config: Config, val text: String, val release: String, val url: String)
 
     /**
      * 读某个 Release 里的 config.json + config.sig：直连优先，失败再走镜像。
      * 下载失败、缺签名、验签不过、解析被拒都换下一个来源；全部失败返回 null。
      */
-    private fun fetchRelease(context: Context, tag: String, appVersionCode: Int): Fetched? {
-        val urls = configUrls(tag)
-        val sigs = sigUrls(tag)
+    private fun fetchRelease(context: Context, tag: String, appVersionCode: Int): Fetched? =
+        fetchConfig(context, configUrls(tag), sigUrls(tag), appVersionCode, tag)
+
+    /** 某个 Release 的配置与签名地址（直连在前、镜像在后）；安装链路按先锋源主机从中取一个 */
+    fun configUrlsFor(tag: String): List<String> = configUrls(tag)
+    fun sigUrlsFor(tag: String): List<String> = sigUrls(tag)
+
+    /**
+     * 按给定顺序读配置 + 签名：每份先验签再解析，任一步不过换下一个地址；有一份通过即返回它。
+     * [release] 是这份配置所在的 Release 标签（调用方已知）。
+     */
+    fun fetchConfig(context: Context, urls: List<String>, sigs: List<String>, appVersionCode: Int, release: String): Fetched? {
         for (i in urls.indices) {
             val r = runCatching {
                 val bytes = download(urls[i])
                 val sig = download(sigs[i])
                 check(verify(context, bytes, sig)) { "bad signature" }
-                val cfg = parse(bytes, appVersionCode)
-                Fetched(cfg, String(bytes, Charsets.UTF_8), tag, urls[i])
+                Fetched(parse(bytes, appVersionCode), String(bytes, Charsets.UTF_8), release, urls[i])
             }.getOrNull()
             if (r != null) return r
         }
         return null
+    }
+
+    /** 同一主机下，一组地址里对应的那一个（配置、锁文件包、运行时包共用同样的几个主机） */
+    fun byHost(urls: List<String>, host: String): List<String> =
+        urls.filter { hostOf(it) == host }.ifEmpty { urls }
+
+    /**
+     * 竞速探测（v115）：同时向各源发一字节请求，谁先响应谁就是先锋，立即返回并取消其余探测，
+     * 下载开始的时间只取决于最快的那个源。全部无响应返回 null。
+     * [exclude] 里的地址不参与：刚失败的源在重新探测时剔除，否则它多半还是第一个响应。
+     */
+    fun race(urls: List<String>, exclude: Set<String> = emptySet(), timeoutMs: Int = 8_000): String? {
+        val candidates = urls.distinct().filter { it !in exclude }
+        if (candidates.isEmpty()) return null
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(candidates.size)
+        val live = java.util.concurrent.ConcurrentHashMap<String, HttpURLConnection>()
+        val cs = java.util.concurrent.ExecutorCompletionService<Pair<String, Long?>>(pool)
+        try {
+            for (u in candidates) cs.submit { u to probeLive(u, live, timeoutMs) }
+            repeat(candidates.size) {
+                val (url, ms) = cs.take().get()
+                if (ms != null) {
+                    pool.shutdownNow()
+                    live.values.forEach { runCatching { it.disconnect() } }
+                    return url
+                }
+            }
+            return null
+        } finally {
+            pool.shutdownNow()
+            live.values.forEach { runCatching { it.disconnect() } }
+        }
+    }
+
+    private fun probeLive(url: String, live: MutableMap<String, HttpURLConnection>, timeoutMs: Int): Long? {
+        val started = System.currentTimeMillis()
+        return runCatching {
+            val conn = URL(url).openConnection() as HttpURLConnection
+            live[url] = conn
+            try {
+                conn.connectTimeout = timeoutMs
+                conn.readTimeout = timeoutMs
+                conn.instanceFollowRedirects = true
+                conn.setRequestProperty("Range", "bytes=0-0")
+                if (conn.responseCode in 200..299) System.currentTimeMillis() - started else null
+            } finally {
+                live.remove(url)
+                conn.disconnect()
+            }
+        }.getOrNull()
     }
 
     /** 用内置公钥核对 config.sig（base64 的 SHA256withECDSA 签名，对 config.json 原始字节计算） */
@@ -286,17 +345,37 @@ object RuntimeConfig {
     fun hostOf(url: String): String =
         runCatching { URL(url).host }.getOrDefault(url)
 
-    /** 源在界面上的名字 */
-    fun labelOf(url: String): String = when (hostOf(url)) {
+    /**
+     * 仓库源分组（v115）：界面上只显示组，探测与失败剔除仍按域名进行。
+     * 具体有哪些域名以线上清单为准；这里只回答「某个域名属于哪一组、这一组叫什么」。
+     */
+    data class SourceGroup(val id: String, val label: String, val hosts: List<String>)
+
+    val REPO_GROUPS = listOf(
+        SourceGroup("github", "GitHub 直连", listOf("github.com", "raw.githubusercontent.com")),
+        SourceGroup("gh-proxy", "gh-proxy 镜像", listOf("gh-proxy.com", "gh-proxy.org", "ghproxy.net")),
+    )
+
+    fun groupById(id: String): SourceGroup? = REPO_GROUPS.firstOrNull { it.id == id }
+
+    /** 域名所属的组；不属于任何组时返回域名本身（npm 源等按域名各自成组） */
+    fun groupIdOfHost(host: String): String = REPO_GROUPS.firstOrNull { host in it.hosts }?.id ?: host
+
+    /** 源在界面上的名字：有组的写组名，其余按域名 */
+    fun labelOf(url: String): String = when (val g = REPO_GROUPS.firstOrNull { hostOf(url) in it.hosts }) {
+        null -> labelOfHost(hostOf(url))
+        else -> g.label
+    }
+
+    private fun labelOfHost(host: String): String = when (host) {
         "github.com", "raw.githubusercontent.com" -> "GitHub 直连"
-        "gh-proxy.com" -> "gh-proxy 镜像"
-        "ghproxy.net" -> "ghproxy 镜像"
+        "gh-proxy.com", "gh-proxy.org", "ghproxy.net" -> "gh-proxy 镜像"
         "cdn.jsdelivr.net" -> "jsDelivr"
         "registry.npmmirror.com" -> "npmmirror"
         "mirrors.huaweicloud.com" -> "华为云"
         "mirrors.cloud.tencent.com" -> "腾讯云"
         "registry.npmjs.org" -> "npm 官方"
-        else -> hostOf(url)
+        else -> host
     }
 
     private fun download(url: String, timeoutMs: Int = 8_000): ByteArray {

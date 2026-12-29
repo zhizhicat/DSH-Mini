@@ -47,19 +47,62 @@ object RuntimeInstaller {
         val bundleTag: String,
         val nodeVersion: String,
         val dshSpec: String,
+        /** 运行时包的全部源（配置、锁文件包与它共用同一组主机）；实际用哪个由竞速探测决定 */
         val bundleSources: List<String>,
         val npmRegistry: String,
         val bundleSha256: String = "",
         val bundleSize: Long = 0,
         val dshVersion: String = dshSpec.substringAfterLast('@'),
         val locks: RuntimeConfig.Locks? = null,
+        /** npm 源全集，失败时重新探测换一个 */
+        val npmRegistries: List<String> = listOf(npmRegistry),
+        /** 用户在设置页点选的源主机（null = 自动，由竞速探测决定） */
+        val pinnedBundleHosts: Set<String>? = null,
+        val pinnedNpmHosts: Set<String>? = null,
     )
 
-    /** 配置不可用时的内置默认选择（没有校验信息，v110 起安装会被拒绝并提示刷新版本清单） */
+    // 配置不可用时的内置默认选择（没有校验信息，v110 起安装会被拒绝并提示刷新版本清单）
     fun defaultSelection(): Selection = Selection(
         BUNDLE_TAG, DEFAULT_NODE, DSH_KERNEL_VERSION,
         BUNDLE_SOURCES.map { it.replace("{tag}", BUNDLE_TAG).replace("{node}", DEFAULT_NODE) }, NPM_REGISTRY,
     )
+
+    /**
+     * 一组源的取用顺序（v115）：先探一次，谁先响应用谁（用户点选了某个源就直接用它）；
+     * 当前源失败后 fail() 把它剔除，next() 重新探测剩下的。全部用完返回 null。
+     * [racer] 可替换，供自检注入假探测结果。
+     */
+    class SourceOrder(
+        val urls: List<String>,
+        /** 用户点选的一组域名（null = 自动，全部参与竞速）；组内同样比谁先响应 */
+        val pinnedHosts: Set<String>? = null,
+        private val racer: (List<String>) -> String?,
+    ) {
+        private val failed = java.util.HashSet<String>()
+        private var current: String? = null
+        val failedHosts: Set<String> get() = failed
+        fun currentHost(): String? = current?.let { hostOf(it) }
+
+        fun next(): String? {
+            current?.let { return it }
+            val rest = urls.distinct().filter { hostOf(it) !in failed && (pinnedHosts == null || hostOf(it) in pinnedHosts) }
+            if (rest.isEmpty()) return null
+            // 只剩一个候选就不必再探
+            if (rest.size == 1) return rest[0].also { current = it }
+            val c = racer(rest) ?: return null
+            current = rest.firstOrNull { it == c } ?: rest.firstOrNull { hostOf(it) == hostOf(c) }
+            return current
+        }
+
+        fun fail() {
+            current?.let { failed += hostOf(it) }
+            current = null
+        }
+    }
+
+    /** 竞速探测的实际实现（自检里换成假的） */
+    @Volatile
+    var racer: (List<String>) -> String? = { RuntimeConfig.race(it) }
 
     /** DSH 内核的 npm 包名（安装后核对） */
     private const val KERNEL_PACKAGE = "@deepseek-ai/dsh"
@@ -293,6 +336,7 @@ object RuntimeInstaller {
     private fun stagedBundleSwap(
         l: Layout,
         sel: Selection,
+        repo: SourceOrder,
         onDownloadProgress: (Double) -> Unit,
         onExtractProgress: (Double) -> Unit,
         onStage: (String) -> Unit,
@@ -316,11 +360,13 @@ object RuntimeInstaller {
                 var lastErr: Exception? = null
                 var ok = false
                 var resumed = false
-                for (src in sel.bundleSources) {
+                // v115：源由竞速探测给出（用户点选的直接用）；失败剔除后重新探测下一个，已下载部分保留续传
+                while (true) {
+                    val src = repo.next() ?: break
                     try {
                         val m = partMeta(l, sel.bundleTag)
                         val have = if (m != null && part.isFile) part.length() else 0L
-                        onStage(if (have > 0) "继续下载运行时（${hostOf(src)}，已有 $have 字节）" else "下载运行时（${hostOf(src)}）")
+                        onStage(if (have > 0) "继续下载运行时（${RuntimeConfig.labelOf(src)}，已有 $have 字节）" else "下载运行时（${RuntimeConfig.labelOf(src)}）")
                         resumed = downloadResumable(l, sel.bundleTag, src, part, m, sel.bundleSize, onDownloadProgress)
                         // 下载后、解压前核对内容：长度与 SHA-256 都要与已签名配置里写的一致，否则丢弃并换下一个源
                         onStage("核对运行时包")
@@ -329,12 +375,13 @@ object RuntimeInstaller {
                         break
                     } catch (e: Exception) {
                         lastErr = e
+                        repo.fail()
                         // 保留 .part 供下次续传；源不认 Range 的情况已在 downloadResumable 里清掉
                         // 但校验不通过的文件不能留：删掉，换下一个源从头下
                         if (e is VerifyException) { part.delete(); partJson.delete() }
                     }
                 }
-                if (!ok) throw (lastErr ?: IllegalStateException("all download sources failed"))
+                if (!ok) throw (lastErr ?: IllegalStateException("仓库文件的全部下载源都不可用"))
                 bundleTar.delete()
                 check(part.renameTo(bundleTar)) { "下载包改名失败" }
                 partJson.delete()
@@ -415,7 +462,7 @@ object RuntimeInstaller {
         onStage: (String) -> Unit,
     ): Result<Unit> = runCatching {
         // 下载占前 85%，解压占后 15%：两段映射到不相交区间，环走一圈不回绕
-        stagedBundleSwap(l, sel,
+        stagedBundleSwap(l, sel, SourceOrder(sel.bundleSources, sel.pinnedBundleHosts, racer),
             { f -> onProgress(f * 0.85) },
             { f -> onProgress(0.85 + f * 0.15) },
             onStage)
@@ -555,9 +602,12 @@ object RuntimeInstaller {
         check(installedDsh == null || compareVersions(installedDsh, selected) <= 0) {
             "DSH $selected 比已安装的 $installedDsh 旧，降级需要先卸载运行时"
         }
+        // v115：锁文件包先于内核下载（0→5%），内核安装占 5%→100%
+        val repo = SourceOrder(sel.bundleSources, sel.pinnedBundleHosts, racer)
+        val lockEntry = prepareLocks(l, sel, repo, onStage)
         onProgress(0.05)
-        npmInstallKernel(l, l.dshDir, sel, onStage) { f -> onProgress(0.05 + f * 0.95) }
-        check(l.kernelBin.isFile) { "内核安装后未找到 @deepseek-ai/dsh/lib/bin.js" }
+        val npm = SourceOrder(sel.npmRegistries, sel.pinnedNpmHosts, racer)
+        installKernelWithFallback(l, l.dshDir, sel, npm, lockEntry, onStage) { f -> onProgress(0.05 + f * 0.95) }
         onProgress(1.0)
         writeManifest(l, sel.dshSpec, sel.bundleTag)
     }
@@ -577,14 +627,37 @@ object RuntimeInstaller {
         }
     }
 
-    private fun npmBaseArgs(l: Layout, sel: Selection) = listOf(
+    private fun npmBaseArgs(l: Layout, registry: String) = listOf(
         l.nodeBin.absolutePath, l.npmCli.absolutePath,
-        "--registry", sel.npmRegistry,
+        "--registry", registry,
         "--no-audit", "--no-fund", "--loglevel", "notice",
         // Android 无编译器：跳过原生模块安装脚本（如 koffi 需本地编译，无 Android 预编译包）。
         // 缺失的原生功能到运行时才暴露，不阻塞内核安装
         "--ignore-scripts",
     )
+
+    /**
+     * 内核安装带 npm 源回退（v115）：当前 npm 源失败就剔除它、重新探测剩下的再试一次；
+     * 全部源都失败才报错（报最后一次的错误）。
+     */
+    private fun installKernelWithFallback(
+        l: Layout, prefix: File, sel: Selection, npm: SourceOrder, lockEntry: Pair<File, String>?,
+        onStage: (String) -> Unit, onNpmProgress: (Double) -> Unit,
+    ) {
+        var lastErr: Exception? = null
+        while (true) {
+            val reg = npm.next() ?: throw (lastErr ?: IllegalStateException("npm 的全部下载源都不可用"))
+            try {
+                npmInstallKernel(l, prefix, sel, reg, lockEntry, onStage, onNpmProgress)
+                check(File(prefix, "node_modules/$KERNEL_PACKAGE/lib/bin.js").isFile) { "内核安装后未找到 @deepseek-ai/dsh/lib/bin.js" }
+                return
+            } catch (e: Exception) {
+                lastErr = e
+                npm.fail()
+                onStage("npm 源失败（${RuntimeConfig.labelOf(reg)}），换源重试")
+            }
+        }
+    }
 
     private fun npmFailureMessage(l: Layout, code: Int): String {
         val errTail = runCatching {
@@ -613,7 +686,7 @@ object RuntimeInstaller {
      * 退出码非 0 抛异常。
      */
     private fun npmInstallKernel(
-        l: Layout, prefix: File, sel: Selection,
+        l: Layout, prefix: File, sel: Selection, registry: String, lockEntry: Pair<File, String>?,
         onStage: (String) -> Unit, onNpmProgress: (Double) -> Unit,
     ) {
         prefix.mkdirs()
@@ -632,32 +705,30 @@ object RuntimeInstaller {
                 "DSH 版本号不合法：${sel.dshSpec}"
             }
             // 0) 依赖锁文件：锁里有整棵依赖树，npm 不必再逐包拉元数据（手机上几分钟 → 秒级）。
-            //    v110 起：锁文件打成一个包随 Release 发布，下载后核对 SHA-256，再按所选版本取出一份。
-            //    包拿不到或核对不通过，就不写锁，走现场解析的慢路（不使用任何未经核对的锁），不影响可用性
-            var lockNote = "版本清单里没有锁文件包，现场解析依赖"
-            sel.locks?.let { locks ->
-                onStage("下载依赖锁文件")
-                val archive = verifiedLockArchive(l, locks)
-                val entryName = locks.entryName(sel.dshVersion)
-                val text = archive?.let { runCatching { extractLockEntry(it.first, entryName) }.getOrNull() }
+            //    v115 起锁文件包在内核之前就已下载并核对（见 prepareLocks）；这里只按所选版本取出一份。
+            //    拿不到或条目不可用，就不写锁，走现场解析的慢路（不使用任何未经核对的锁），不影响可用性
+            var lockNote = "版本清单里没有可用的锁文件包，现场解析依赖"
+            lockEntry?.let { (archive, source) ->
+                val entryName = sel.locks?.entryName(sel.dshVersion) ?: ""
+                val text = runCatching { extractLockEntry(archive, entryName) }.getOrNull()
                 val lockOk = text != null && runCatching {
                     // 只认带 packages 表的合法锁文件；坏文件交给 npm 只会报错，不如不写
                     JSONObject(text).optJSONObject("packages") != null
                 }.getOrDefault(false)
                 if (lockOk) {
-                    File(prefix, "package-lock.json").writeText(text)
-                    lockNote = "已使用锁文件（${archive!!.second}，已核对 SHA-256）"
+                    File(prefix, "package-lock.json").writeText(text!!)
+                    lockNote = "已使用锁文件（$source，已核对 SHA-256）"
                 } else {
                     File(prefix, "package-lock.json").delete()
-                    lockNote = "锁文件包不可用或校验不通过（$entryName），现场解析依赖"
+                    lockNote = "锁文件包里没有可用的 $entryName，现场解析依赖"
                 }
             }
             FileWriter(dryLogFile, true).use { it.write("[锁文件] $lockNote\n") }
 
             // 1) 预解析：dry-run 数 add 行得总包数 N；失败即依赖不可解析，快败
             npmPhase = "dry-run"
-            onStage("解析内核依赖（${RuntimeConfig.hostOf(sel.npmRegistry)}）")
-            val dryProc = ProcessBuilder(npmBaseArgs(l, sel) + listOf(
+            onStage("解析内核依赖（${RuntimeConfig.labelOf(registry)}）")
+            val dryProc = ProcessBuilder(npmBaseArgs(l, registry) + listOf(
                 "install", "--prefix", prefix.absolutePath, "--dry-run", sel.dshSpec,
             )).apply { applyNpmEnv(this, l) }.start()
             Thread { runCatching { dryProc.errorStream.copyTo(FileOutputStream(dryErrFile, true)) } }.start()
@@ -710,7 +781,7 @@ object RuntimeInstaller {
                 onNpmProgress((f + a) / (2.0 * total))
             }
             onStage("下载内核依赖包（0/$total）")
-            val npmProc = ProcessBuilder(npmBaseArgs(l, sel) + listOf(
+            val npmProc = ProcessBuilder(npmBaseArgs(l, registry) + listOf(
                 "install", "--prefix", prefix.absolutePath, "--loglevel", "http", sel.dshSpec,
             )).apply { applyNpmEnv(this, l) }.start()
             val errT = Thread {
@@ -767,6 +838,12 @@ object RuntimeInstaller {
         }
     }
 
+    /**
+     * 全量安装（v115 链路）：释放 bash → 探测源（仓库与 npm 各取先锋，其余探测即停）→ 用仓库先锋源
+     * 读取版本清单（只验签确认链路可用，中途更新的配置不采用）→ 下载锁文件包（本地已有且核对通过则跳过）
+     * → 下载运行时包并解压 → 用 npm 先锋源安装内核。任一源失败：剔除它、重新探测剩下的接着下，已下载部分续传。
+     * 进度：bash 0→5%，清单+锁文件 5→10%，运行时包下载 10→50%、解压 50→60%，内核 60→100%。
+     */
     fun install(
         context: Context, l: Layout, sel: Selection,
         onProgress: (Double) -> Unit, onStage: (String) -> Unit,
@@ -780,10 +857,43 @@ object RuntimeInstaller {
             ensureBashRuntime(context, l)
             onProgress(0.05)
 
-            // 同样一圈不回绕：下载 5%→45%，解压 45%→60%，内核安装按包计数真实爬升 60%→100%
-            stagedBundleSwap(l, sel,
-                { frac -> onProgress(0.05 + frac * 0.40) },
-                { frac -> onProgress(0.45 + frac * 0.15) },
+            onStage("探测下载源")
+            val repo = SourceOrder(sel.bundleSources, sel.pinnedBundleHosts, racer)
+            val npm = SourceOrder(sel.npmRegistries, sel.pinnedNpmHosts, racer)
+            // 两组源同时探，各自先响应的即先锋
+            val npmPick = java.util.concurrent.Executors.newSingleThreadExecutor()
+                .submit<String?> { npm.next() }
+            val repoFirst = repo.next()
+            check(repoFirst != null && npmPick.get() != null) { "没有可用的下载源，请检查网络后重试" }
+
+            // 版本清单：手机上已有的那份继续用；这里只用先锋源读一遍并验签，确认这条链路能取到文件
+            val cfgTag = RuntimeConfig.cachedRelease(l) ?: RuntimeConfig.CONFIG_RELEASE
+            val vc = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionCode }.getOrDefault(0)
+            while (true) {
+                val src = repo.next() ?: error("仓库文件的全部下载源都不可用")
+                val host = hostOf(src)
+                val name = RuntimeConfig.labelOf(src)
+                val got = runCatching {
+                    RuntimeConfig.fetchConfig(context,
+                        RuntimeConfig.byHost(RuntimeConfig.configUrlsFor(cfgTag), host),
+                        RuntimeConfig.byHost(RuntimeConfig.sigUrlsFor(cfgTag), host), vc, cfgTag)
+                }.getOrNull()
+                if (got != null) {
+                    // 本次安装仍用手机上已有的配置；线上那份若更新，只缓存给下次启动用
+                    val localV = runCatching { RuntimeConfig.local(context, l, vc)?.configVersion }.getOrNull() ?: -1
+                    if (got.config.configVersion > localV) runCatching { RuntimeConfig.saveCache(l, got.text, cfgTag) }
+                    break
+                }
+                repo.fail()
+                onStage("读取版本清单失败（$name），换源")
+            }
+
+            val lockEntry = prepareLocks(l, sel, repo, onStage)
+            onProgress(0.10)
+
+            stagedBundleSwap(l, sel, repo,
+                { frac -> onProgress(0.10 + frac * 0.40) },
+                { frac -> onProgress(0.50 + frac * 0.10) },
                 onStage)
             onProgress(0.60)
 
@@ -794,11 +904,51 @@ object RuntimeInstaller {
                 "DSH $selected 比已安装的 $installedDsh 旧，降级需要先卸载运行时"
             }
 
-            npmInstallKernel(l, l.dshDir, sel, onStage) { f -> onProgress(0.60 + f * 0.40) }
+            installKernelWithFallback(l, l.dshDir, sel, npm, lockEntry, onStage) { f -> onProgress(0.60 + f * 0.40) }
             onProgress(1.0)
 
             writeManifest(l, sel.dshSpec, sel.bundleTag)
         }.onSuccess { clearPendingInstall(l) }
+
+    /**
+     * 锁文件包（v115 起在运行时包之前下载）：本地缓存核对通过直接用；否则用仓库先锋源下载并核对，
+     * 失败剔除该源重新探测。拿不到返回 null（调用方走现场解析的慢路，不算安装失败）。
+     */
+    private fun prepareLocks(
+        l: Layout, sel: Selection, repo: SourceOrder, onStage: (String) -> Unit,
+    ): Pair<File, String>? {
+        val locks = sel.locks ?: return null
+        val cacheDir = File(l.filesDir, "cache/locks")
+        val cachedFile = File(cacheDir, "dsh-locks-${locks.sha256.take(12)}.tar.gz")
+        if (cachedFile.isFile) {
+            val ok = runCatching { verifyDownload(cachedFile, locks.size, locks.sha256, "锁文件包") }
+            if (ok.isSuccess) {
+                onStage("锁文件包已是最新（本地缓存）")
+                return cachedFile to "本地缓存"
+            }
+            cachedFile.delete()
+        }
+        val dl = File(l.tmpDir, "dsh-locks.download")
+        while (true) {
+            val src = repo.next() ?: run { dl.delete(); return null }
+            val host = hostOf(src)
+            val name = RuntimeConfig.labelOf(src)
+            val ok = runCatching {
+                dl.delete()
+                onStage("下载锁文件包（$name）")
+                download(RuntimeConfig.byHost(locks.urls, host).first(), dl, locks.size) {}
+                verifyDownload(dl, locks.size, locks.sha256, "锁文件包")
+                true
+            }.getOrNull() == true
+            if (ok) {
+                cacheDir.mkdirs()
+                cacheDir.listFiles()?.forEach { it.delete() }
+                check(dl.renameTo(cachedFile)) { "锁文件包缓存写入失败" }
+                return cachedFile to name
+            }
+            repo.fail()
+        }
+    }
 
     private fun hostOf(url: String): String =
         runCatching { URL(url).host }.getOrDefault(url)
@@ -831,37 +981,6 @@ object RuntimeInstaller {
             }
         }
         return md.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    /**
-     * 下载锁文件包并核对（v110 起）。核对通过的包缓存在 cache/locks/，文件名带哈希前缀，下次直接复用（复用前仍核对）。
-     * 失败返回 null，调用方改走现场解析，不使用任何未经核对的锁文件。
-     */
-    private fun verifiedLockArchive(l: Layout, locks: RuntimeConfig.Locks): Pair<File, String>? {
-        val cacheDir = File(l.filesDir, "cache/locks")
-        val cachedFile = File(cacheDir, "dsh-locks-${locks.sha256.take(12)}.tar.gz")
-        if (cachedFile.isFile) {
-            val ok = runCatching { verifyDownload(cachedFile, locks.size, locks.sha256, "锁文件包") }
-            if (ok.isSuccess) return cachedFile to "本地缓存"
-            cachedFile.delete()
-        }
-        val dl = File(l.tmpDir, "dsh-locks.download")
-        for (url in locks.urls) {
-            val ok = runCatching {
-                dl.delete()
-                download(url, dl, locks.size) {}
-                verifyDownload(dl, locks.size, locks.sha256, "锁文件包")
-                true
-            }.getOrDefault(false)
-            if (ok) {
-                cacheDir.mkdirs()
-                cacheDir.listFiles()?.forEach { it.delete() }
-                check(dl.renameTo(cachedFile)) { "锁文件包缓存写入失败" }
-                return cachedFile to RuntimeConfig.hostOf(url)
-            }
-        }
-        dl.delete()
-        return null
     }
 
     /** 从锁文件包里取出指定版本的那一份（只读这一个条目，不落盘其他内容）；没有或超限返回 null */

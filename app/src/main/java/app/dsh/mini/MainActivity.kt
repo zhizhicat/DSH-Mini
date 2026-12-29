@@ -40,8 +40,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import app.dsh.mini.engine.CrashLog
 import app.dsh.mini.engine.EngineManager
 import app.dsh.mini.engine.EngineService
+import app.dsh.mini.engine.InstallBus
+import app.dsh.mini.engine.InstallService
 import app.dsh.mini.engine.RuntimeConfig
 import app.dsh.mini.engine.RuntimeInstaller
 import app.dsh.mini.ui.FlowLayout
@@ -75,6 +78,8 @@ class MainActivity : ComponentActivity() {
     private var engineUrl by render<String?>(null)
     private var lastError by render<String?>(null)
     private var showErrDialog by render(false)
+    /** 上次运行留下的崩溃记录（未读过的那份）；null = 没有。启动时读出，用户看过即标为已读 */
+    private var crashNotice by render<File?>(null)
     /** 冷启动时发现运行时包需要更新：先弹窗，用户确认后才下载（v110 起）。null = 没有待确认的更新 */
     private var pendingBundleUpgrade by render<RuntimeInstaller.Selection?>(null)
     // 设置项：启动成功后自动进入 DSH 界面（默认开）
@@ -136,6 +141,22 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         permTick++
+    }
+
+    override fun onStart() {
+        super.onStart()
+        InstallBus.listener = ::onInstallEvent
+        // 界面重建（转屏、被系统回收后重开）时安装还在后台跑：接回进度
+        if (InstallBus.running && uiState != UiState.Installing) {
+            uiState = UiState.Installing
+            progress = InstallBus.progress
+            stage = InstallBus.stage
+        }
+    }
+
+    override fun onStop() {
+        if (InstallBus.listener == ::onInstallEvent) InstallBus.listener = null
+        super.onStop()
     }
 
     private fun hasPermission(p: String) =
@@ -242,6 +263,7 @@ class MainActivity : ComponentActivity() {
         if (RuntimeInstaller.needsBundleUpgrade(layout, currentSelection().bundleTag)) pendingBundleUpgrade = currentSelection()
         autoEnter = getSharedPreferences("dsh_settings", MODE_PRIVATE).getBoolean("auto_enter_dsh", true)
         themeMode = getSharedPreferences("dsh_settings", MODE_PRIVATE).getString("theme_mode", "system") ?: "system"
+        crashNotice = CrashLog.unread(this)
         setContentView(R.layout.activity_main)
         bindViews()
         setupViews()
@@ -249,6 +271,11 @@ class MainActivity : ComponentActivity() {
     }
 
     // ===== 版本清单（远程配置）与下载源 =====
+
+    /** 安装过程里进度暂时不走的阶段（按阶段文字前缀判断） */
+    private fun quietInstallStage(stage: String): Boolean =
+        stage.startsWith("探测") || stage.startsWith("读取版本清单") || stage.startsWith("核对") ||
+            stage.startsWith("解析内核依赖") || stage.startsWith("清理 npm 缓存") || stage.startsWith("检查")
 
     private fun appVersionCode(): Int = runCatching {
         packageManager.getPackageInfo(packageName, 0).versionCode
@@ -308,33 +335,33 @@ class MainActivity : ComponentActivity() {
         getSharedPreferences("dsh_settings", MODE_PRIVATE).edit().putString("dsh_version", version).apply()
     }
 
-    /** 用户指定的源（null 或 "auto" = 自动） */
-    private fun chosenSourceHost(prefKey: String): String? =
-        getSharedPreferences("dsh_settings", MODE_PRIVATE).getString(prefKey, null)?.takeIf { it != "auto" }
+    /**
+     * 用户指定的源组（null 或 "auto" = 自动）。v115 起存的是组名（github / gh-proxy 或某个 npm 域名）；
+     * 旧版本存的是具体域名，这里按分组表归到它所在的组，用户之前的选择不丢。
+     */
+    private fun chosenSourceGroup(prefKey: String): String? =
+        getSharedPreferences("dsh_settings", MODE_PRIVATE).getString(prefKey, null)
+            ?.takeIf { it != "auto" }?.let { RuntimeConfig.groupIdOfHost(it) }
 
-    /** 当前选择汇总成安装参数：源顺序按最近一次测速排（没测过就按清单顺序） */
+    /** 当前选择汇总成安装参数：源全集交给安装链路，由竞速探测决定先用哪个；用户点选的源主机随带 */
     private fun currentSelection(): RuntimeInstaller.Selection {
         val cfg = appConfig ?: return RuntimeInstaller.defaultSelection()
         val n = chosenNode(cfg) ?: return RuntimeInstaller.defaultSelection()
         val d = chosenDsh(cfg) ?: cfg.dsh.first()
-        val registries = RuntimeConfig.ordered(cfg.sources.npmRegistry, probeLatency, chosenSourceHost("npm_source"))
         return RuntimeInstaller.Selection(
             bundleTag = n.bundleTag,
             nodeVersion = n.version,
             dshSpec = "@deepseek-ai/dsh@${d.version}",
-            bundleSources = RuntimeConfig.ordered(cfg.bundleUrls(n.bundleTag), probeLatency, chosenSourceHost("bundle_source")),
-            npmRegistry = registries.first(),
+            bundleSources = cfg.bundleUrls(n.bundleTag),
+            npmRegistry = cfg.sources.npmRegistry.first(),
+            npmRegistries = cfg.sources.npmRegistry,
+            pinnedBundleHosts = chosenSourceGroup("bundle_source")?.let { RuntimeConfig.groupById(it)?.hosts?.toSet() },
+            pinnedNpmHosts = chosenSourceGroup("npm_source")?.let { setOf(it) },
             // 运行时包的长度与哈希来自已签名的版本清单，下载后核对
             bundleSha256 = n.sha256,
             bundleSize = n.size,
             dshVersion = d.version,
-            // 锁文件包的源按主机实测延迟排序（复用 bundle/配置源的测速结果），不通的主机排最后
-            locks = cfg.locks?.let { locks ->
-                val hostMs = probeLatency.entries
-                    .groupBy { RuntimeConfig.hostOf(it.key) }
-                    .mapValues { (_, v) -> v.minOf { it.value ?: Long.MAX_VALUE } }
-                locks.copy(urls = locks.urls.sortedBy { hostMs[RuntimeConfig.hostOf(it)] ?: Long.MAX_VALUE })
-            },
+            locks = cfg.locks,
         )
     }
 
@@ -343,25 +370,77 @@ class MainActivity : ComponentActivity() {
         urls.distinct().map { url -> async(Dispatchers.IO) { url to RuntimeConfig.probe(url) } }.awaitAll().toMap()
     }
 
-    private fun upgradeRuntime() {
+    // ---- 安装/更新全部在 InstallService（前台服务）里跑，息屏或退后台不被系统掐断；
+    //      进度与结果经 InstallBus 回到界面（onStart 挂监听，onStop 摘掉） ----
+
+    private fun beginInstall(kind: String) {
         uiState = UiState.Installing
         progress = 0f
-        stage = "升级运行时"
+        stage = "准备中"
         lastError = null
-        lifecycleScope.launch(Dispatchers.IO) {
-            val r = RuntimeInstaller.upgradeBundle(
-                layout,
-                currentSelection(),
-                { p -> progress = p.toFloat() },
-                { s -> stage = "升级运行时：$s" },
-            )
-            withContext(Dispatchers.Main) {
-                if (r.isSuccess) {
-                    uiState = UiState.IdleReady
-                } else {
+        InstallService.start(this, kind, currentSelection())
+    }
+
+    private fun upgradeRuntime() = beginInstall(InstallService.KIND_UPGRADE)
+
+    private fun installRuntime() = beginInstall(InstallService.KIND_INSTALL)
+
+    /**
+     * 安装进度的界面刷新（v115 修）：下载每收一个数据块就回调一次，若每次都整套刷新，主线程会被刷屏，
+     * 圆环显示的是积压的旧值，攒够了一下跳过去。这里只记最新值，最多每 100ms 刷一次，且只改有变化的字段。
+     */
+    private val installRefresh = Runnable {
+        if (uiState != UiState.Installing) uiState = UiState.Installing
+        val p = InstallBus.progress
+        if (kotlin.math.abs(p - progress) >= 0.001f) progress = p
+        val s = InstallBus.stage
+        if (s.isNotEmpty() && s != stage) stage = s
+    }
+
+    private fun scheduleInstallRefresh() {
+        mainHandler.removeCallbacks(installRefresh)
+        mainHandler.postDelayed(installRefresh, 100)
+    }
+
+    /** 安装服务的事件：进度刷圆环与阶段文字；结束按类型回到对应状态 */
+    private fun onInstallEvent(ev: InstallBus.Event) {
+        when (ev) {
+            is InstallBus.Event.Update -> scheduleInstallRefresh()
+            is InstallBus.Event.Done -> when (ev.kind) {
+                InstallService.KIND_INSTALL -> {
+                    val r = ev.result
+                    if (r.isSuccess) {
+                        uiState = UiState.IdleReady
+                        pendingInstall = false
+                    } else {
+                        uiState = UiState.NotInstalled
+                        // 标记仍在：下次进首页仍可「继续安装」
+                        pendingInstall = RuntimeInstaller.hasPendingInstall(layout)
+                        lastError = r.exceptionOrNull()?.message ?: "安装失败"
+                    }
+                }
+                InstallService.KIND_UPGRADE -> {
                     // 暂存换入失败会自动回滚旧目录，旧运行时完好，仍可进入
                     uiState = UiState.IdleReady
-                    lastError = r.exceptionOrNull()?.message ?: "运行时升级失败"
+                    val r = ev.result
+                    if (r.isFailure) lastError = r.exceptionOrNull()?.message ?: "运行时升级失败"
+                }
+                else -> {
+                    uiState = UiState.IdleReady
+                    verTick++
+                    val r = ev.result
+                    val sel = ev.selection
+                    dlStatus = if (r.isSuccess) {
+                        when (ev.kind) {
+                            InstallService.KIND_NODE -> "Node 运行时已更新到 ${sel.nodeVersion}，旧包残留已清理"
+                            else -> "DSH 内核已更新到 ${sel.dshVersion}"
+                        }
+                    } else {
+                        val msg = r.exceptionOrNull()?.message ?: "未知错误"
+                        lastError = msg
+                        showErrDialog = true
+                        "更新失败：$msg（原运行时未动）"
+                    }
                 }
             }
         }
@@ -372,65 +451,8 @@ class MainActivity : ComponentActivity() {
      * 只换用户选中的组件，失败不动现有运行时。
      */
     private fun downloadFromSettings(which: String) {
-        uiState = UiState.Installing
-        progress = 0f
-        stage = "准备中"
-        lastError = null
         jumpToHome++
-        lifecycleScope.launch(Dispatchers.IO) {
-            val sel = currentSelection()
-            val r = when (which) {
-                "node" -> RuntimeInstaller.downloadNodeBundle(layout, sel,
-                    { f -> progress = f.toFloat() }, { s -> stage = s })
-                else -> RuntimeInstaller.installKernelOnly(layout, sel,
-                    { f -> progress = f.toFloat() }, { s -> stage = s })
-            }
-            withContext(Dispatchers.Main) {
-                uiState = UiState.IdleReady
-                dlStatus = if (r.isSuccess) {
-                    verTick++
-                    when (which) {
-                        "node" -> "Node 运行时已更新到 ${sel.nodeVersion}，旧包残留已清理"
-                        else -> "DSH 内核已更新到 ${sel.dshSpec.substringAfterLast('@')}"
-                    }
-                } else {
-                    lastError = r.exceptionOrNull()?.message ?: "更新失败"
-                    showErrDialog = true
-                    "更新失败：${r.exceptionOrNull()?.message ?: "未知错误"}（原运行时未动）"
-                }
-            }
-        }
-    }
-
-    private fun installRuntime() {
-        uiState = UiState.Installing
-        progress = 0f
-        stage = "准备中"
-        lastError = null
-        lifecycleScope.launch(Dispatchers.IO) {
-            // 安装前先并发测一次速，让"自动选择"在没进过下载源页时也按实测快慢排源
-            val cfg = appConfig
-            if (cfg != null) {
-                val n = chosenNode(cfg)
-                probeLatency = probeAll(cfg.sources.npmRegistry + (n?.let { cfg.bundleUrls(it.bundleTag) } ?: emptyList()))
-            }
-            val r = RuntimeInstaller.install(
-                this@MainActivity, layout, currentSelection(),
-                { p -> progress = p.toFloat() },
-                { s -> stage = s },
-            )
-            withContext(Dispatchers.Main) {
-                if (r.isSuccess) {
-                    uiState = UiState.IdleReady
-                    pendingInstall = false
-                } else {
-                    uiState = UiState.NotInstalled
-                    // 标记仍在：下次进首页仍可「继续安装」
-                    pendingInstall = RuntimeInstaller.hasPendingInstall(layout)
-                    lastError = r.exceptionOrNull()?.message ?: "安装失败"
-                }
-            }
-        }
+        beginInstall(if (which == "node") InstallService.KIND_NODE else InstallService.KIND_DSH)
     }
 
     private fun startEngine() {
@@ -918,7 +940,8 @@ class MainActivity : ComponentActivity() {
         ring.progress = progress
         ring.mode = when (uiState) {
             UiState.NotInstalled -> StatusRingView.Mode.Empty
-            UiState.Installing -> StatusRingView.Mode.Progress
+            // 安装中：进度在走就显示进度弧；处于进度不走的阶段（探测、核对、解析依赖）改为流动，表示仍在干活
+            UiState.Installing -> if (quietInstallStage(stage)) StatusRingView.Mode.Flow else StatusRingView.Mode.Progress
             UiState.Starting -> StatusRingView.Mode.Spin
             else -> StatusRingView.Mode.Full
         }
@@ -1536,6 +1559,7 @@ class MainActivity : ComponentActivity() {
                     ), live = true)
                 }
                 row("引擎日志") { openLog("引擎日志", listOf(File(layout.tmpDir, "engine.log"))) }
+                row("崩溃记录") { openLog("崩溃记录", CrashLog.all(this@MainActivity)) }
                 row("清除账号凭据", "退出 DeepSeek 登录") { showClearCredDialog = true }
             }
             "关于" -> group {
@@ -1554,7 +1578,7 @@ class MainActivity : ComponentActivity() {
         onPickVersion: (String) -> Unit, onDownload: (() -> Unit)?,
     ) {
         val prefs = getSharedPreferences("dsh_settings", MODE_PRIVATE)
-        val chosenHost = chosenSourceHost(prefKey)
+        val chosenGroup = chosenSourceGroup(prefKey)
         val line = argb(0.35f, pal.sub)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1588,19 +1612,20 @@ class MainActivity : ComponentActivity() {
             if (state != null) ch.addView(text(state, 12f, if (selected) 0xFFFFFFFF.toInt() else pal.sub), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(5f) })
             flow.addView(ch)
         }
-        chip("自动选择", null, chosenHost == null) {
+        chip("自动选择", null, chosenGroup == null) {
             prefs.edit().putString(prefKey, "auto").apply()
         }
-        for (url in sources) {
-            val host = RuntimeConfig.hostOf(url)
-            val ms = probeLatency[url]
+        // 源按组显示：同组的几个域名算一项，状态取组内最快的那个；点选记组名，组内谁先响应用谁
+        val groups: Map<String, List<String>> = sources.groupBy { RuntimeConfig.groupIdOfHost(RuntimeConfig.hostOf(it)) }
+        for ((groupId, groupUrls) in groups) {
+            val ms = groupUrls.mapNotNull { probeLatency[it] }.minOrNull()
             val state = when {
                 ms != null -> "$ms ms"
                 probing -> "测速中…"
                 else -> "不通"
             }
-            chip(RuntimeConfig.labelOf(url), state, chosenHost == host) {
-                prefs.edit().putString(prefKey, host).apply()
+            chip(RuntimeConfig.labelOf(groupUrls.first()), state, chosenGroup == groupId) {
+                prefs.edit().putString(prefKey, groupId).apply()
             }
         }
         card.addView(flow)
@@ -1712,6 +1737,15 @@ class MainActivity : ComponentActivity() {
                 },
                 negative = "取消" to { showDowngradeDialog = false })
         } else dismiss("downgrade")
+        // 上次运行崩溃：启动即提示（内容是崩溃现场的开头），看过标为已读；全文在「诊断 → 崩溃记录」
+        val crash = crashNotice
+        if (crash != null) {
+            val head = runCatching { crash.readText() }.getOrDefault("").take(900)
+            dlg("crash", pal, "上次运行时发生了崩溃",
+                "App 上次意外退出了，崩溃现场已保存。\n\n$head",
+                positive = "知道了" to { CrashLog.markRead(crash); crashNotice = null },
+                negative = "稍后" to { crashNotice = null })
+        } else dismiss("crash")
         // 清除账号凭据
         if (showClearCredDialog) {
             dlg("clearcred", pal, "清除账号凭据",
@@ -1837,6 +1871,7 @@ class MainActivity : ComponentActivity() {
                         "clearcred" -> showClearCredDialog = false
                         "log" -> showLogDialog = false
                         "picker" -> versionPicker = null
+                        "crash" -> crashNotice = null
                     }
                 }
             }
