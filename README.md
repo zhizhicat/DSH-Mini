@@ -37,10 +37,8 @@ DSH-Mini/
 │   ├── android/                组装 bash 与 Node 运行时包的脚本
 │   ├── release/                发布工具（给配置签名等）
 │   └── genlocks.sh             批量生成锁文件
-├── audit/                      外部审计报告（每个平台一个子目录）
 ├── config.json                 远程配置：下载源与可选的 Node、DSH 版本清单
 ├── config.sig                  config.json 的签名
-├── PROJECT-RULES.md            项目约束：分工、脱敏、签名、发布流程
 ├── NOTICE.md                   第三方组件的来源与许可证
 └── LICENSE                     MIT
 ```
@@ -75,14 +73,14 @@ app.dsh.mini/
 ## 配置与更新
 
 APK 通过固定地址读取 GitHub Release 里的 `config.json`，每份配置都带签名，APK 验证通过才会使用。
-配置里有一个指针，指向最新配置所在的 Release；只发 APK 的新版本不需要重新上传配置。详细规则见 [PROJECT-RULES.md](PROJECT-RULES.md)。
+配置里有一个指针，指向最新配置所在的 Release；只发 APK 的新版本不需要重新上传配置。
 
 ## 构建
 
 源码只在本机构建，仓库不提供在线构建。
 
 ```bash
-# 签名信息放在仓库同级的 DSH-Mini-signing/signing.properties（见 PROJECT-RULES.md 第 3 节）
+# 签名信息放在仓库同级的 DSH-Mini-signing/signing.properties
 # 需要 JDK 17 与 Gradle 8.13（仓库不含 gradlew）
 gradle assembleDebug     # 调试包
 gradle assembleRelease   # 正式包

@@ -25,3 +25,8 @@ DSH-Mini-signing/
 .kotlin/
 
 __pycache__/
+
+# 本地私有工作文档，不进仓库
+PROJECT-RULES.md
+audit/
+docs/登录SIGSEGV排查台账.md
