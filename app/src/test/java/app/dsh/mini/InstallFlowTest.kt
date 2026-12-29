@@ -117,6 +117,20 @@ class InstallFlowTest {
         )
     }
 
+    /** 预解析总包数（v116-beta3）：换版本的 change 行也要数，总结行不能数 */
+    @Test
+    fun npmChangeLinesCountTowardTotal() {
+        val lines = listOf(
+            "add @deepseek-ai/dsh 0.3.0-rc.5",
+            "change @deepseek-ai/dsh-base 0.3.0-rc.4 => 0.3.0-rc.5",
+            "added 1 package, and changed 1 package in 2s",
+            "changed 1 package in 2s",
+            "up to date in 2s",
+            "[dry-run 退出码 0] 总包数 2",
+        )
+        assertEquals(2, lines.count { RuntimeInstaller.NPM_CHANGE_LINE.containsMatchIn(it) })
+    }
+
     @Test
     fun crashRecordIsWrittenAndMarkedRead() {
         val ctx: Context = RuntimeEnvironment.getApplication()

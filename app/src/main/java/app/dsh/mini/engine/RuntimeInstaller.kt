@@ -640,6 +640,8 @@ object RuntimeInstaller {
     var npmPhase = "idle"   // idle | dry-run | install
     /** 内核安装里「下载压缩包」一段在进度里占的份额（其余是解包），见 installProgress */
     const val NPM_DOWNLOAD_SHARE = 0.875
+    /** npm 预解析输出里「要动的包」：add 新增 / change 换版本；总结行（added/changed）不匹配 */
+    val NPM_CHANGE_LINE = Regex("^\\s*(add|change)\\s+\\S")
     /** 运行时包下载的实测信息（v116-beta2，供安装报告）：分段数、用时、字节数 */
     @Volatile var bundleSegments = 0
     @Volatile var bundleBytes = 0L
@@ -668,7 +670,9 @@ object RuntimeInstaller {
         errFile.delete()
         dryLogFile.delete()
         dryErrFile.delete()
-        val addLine = Regex("^\\s*add\\s+\\S")
+        // v116-beta3：换版本的包 npm 记作「change 名 旧版 => 新版」而不是「add」，两种都要数；
+        // 否则只换内核版本（如 rc4 → rc5）时总数为 0，进度环停住、阶段文字显示 0/0
+        val addLine = NPM_CHANGE_LINE
         try {
             // 安装命令只接受「包名@合法版本号」：版本号格式在入口处再挡一次（配置解析时已校验，这里是第二层）
             check(sel.dshVersion.matches(RuntimeConfig.VERSION_RE) && sel.dshSpec == "$KERNEL_PACKAGE@${sel.dshVersion}") {
@@ -695,7 +699,7 @@ object RuntimeInstaller {
             }
             FileWriter(dryLogFile, true).use { it.write("[锁文件] $lockNote\n") }
 
-            // 1) 预解析：dry-run 数 add 行得总包数 N；失败即依赖不可解析，快败
+            // 1) 预解析：dry-run 数 add/change 行得总包数 N；失败即依赖不可解析，快败
             npmPhase = "dry-run"
             onStage("解析内核依赖（${RuntimeConfig.labelOf(registry)}）")
             val dryProc = ProcessBuilder(npmBaseArgs(l, registry) + listOf(
@@ -729,6 +733,8 @@ object RuntimeInstaller {
             hb.join(2000)
             npmTotal = total
             FileWriter(dryLogFile, true).use { it.write("[dry-run 退出码 $dryCode] 总包数 $total\n") }
+            // 所选版本已装好（npm 回「up to date」）：没有可数的进度，直接走完，阶段文字不显示 0/0
+            if (total <= 0) onStage("内核依赖已是所选版本，无需下载")
             check(dryCode == 0) {
                 "依赖解析失败 (exit $dryCode)\n----\n" +
                     runCatching { dryErrFile.readText().trim().takeLast(600) }.getOrDefault("")
@@ -752,7 +758,7 @@ object RuntimeInstaller {
                 // 解包计数目前数不出来（add 行为 0），环会停在 95% 等装完跳到 100%。
                 onNpmProgress((f * NPM_DOWNLOAD_SHARE + a * (1 - NPM_DOWNLOAD_SHARE)) / total)
             }
-            onStage("下载内核依赖包（0/$total）")
+            if (total > 0) onStage("下载内核依赖包（0/$total）")
             val npmProc = ProcessBuilder(npmBaseArgs(l, registry) + listOf(
                 "install", "--prefix", prefix.absolutePath, "--loglevel", "http", sel.dshSpec,
             )).apply { applyNpmEnv(this, l) }.start()
