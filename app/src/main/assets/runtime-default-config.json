@@ -7,6 +7,9 @@
     "bundle": [
       "https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz",
       "https://gh-proxy.com/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz",
+      "https://cdn.gh-proxy.org/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz",
+      "https://v4.gh-proxy.org/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz",
+      "https://v6.gh-proxy.org/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz",
       "https://ghproxy.net/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz"
     ],
     "npmRegistry": [
@@ -18,11 +21,17 @@
     "lock": [
       "https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json",
       "https://gh-proxy.com/https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json",
+      "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json",
+      "https://v4.gh-proxy.org/https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json",
+      "https://v6.gh-proxy.org/https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json",
       "https://ghproxy.net/https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json"
     ],
     "locks": [
       "https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/dsh-locks.tar.gz",
       "https://gh-proxy.com/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/dsh-locks.tar.gz",
+      "https://cdn.gh-proxy.org/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/dsh-locks.tar.gz",
+      "https://v4.gh-proxy.org/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/dsh-locks.tar.gz",
+      "https://v6.gh-proxy.org/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/dsh-locks.tar.gz",
       "https://ghproxy.net/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/dsh-locks.tar.gz"
     ]
   },

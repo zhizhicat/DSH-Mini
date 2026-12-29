@@ -24,6 +24,9 @@ class InstallFlowTest {
     private val urls = listOf(
         "https://github.com/a/bundle.tar.gz",
         "https://gh-proxy.com/https://github.com/a/bundle.tar.gz",
+        "https://cdn.gh-proxy.org/https://github.com/a/bundle.tar.gz",
+        "https://v4.gh-proxy.org/https://github.com/a/bundle.tar.gz",
+        "https://v6.gh-proxy.org/https://github.com/a/bundle.tar.gz",
         "https://ghproxy.net/https://github.com/a/bundle.tar.gz",
     )
 
@@ -58,7 +61,7 @@ class InstallFlowTest {
 
     @Test
     fun pinnedGroupRacesOnlyInsideTheGroup() {
-        val gh = setOf("gh-proxy.com", "ghproxy.net")
+        val gh = setOf("gh-proxy.com", "cdn.gh-proxy.org", "v4.gh-proxy.org", "v6.gh-proxy.org", "ghproxy.net")
         // 组内三个域名、竞速总是返回最后一个：选到的只能是镜像，不会是 GitHub 直连
         val order = RuntimeInstaller.SourceOrder(urls, gh) { it.last() }
         val first = order.next()!!
