@@ -83,6 +83,9 @@ object RuntimeInstaller {
         val failedHosts: Set<String> get() = failed
         fun currentHost(): String? = current?.let { hostOf(it) }
 
+        /** 当前源在前、其余可用源在后（只读，不改状态） */
+        fun hostsInOrder(): List<String> = (listOfNotNull(current) + urls).map { hostOf(it) }.distinct().filter { it !in failed }
+
         fun next(): String? {
             current?.let { return it }
             val rest = urls.distinct().filter { hostOf(it) !in failed && (pinnedHosts == null || hostOf(it) in pinnedHosts) }
@@ -866,26 +869,22 @@ object RuntimeInstaller {
             val repoFirst = repo.next()
             check(repoFirst != null && npmPick.get() != null) { "没有可用的下载源，请检查网络后重试" }
 
-            // 版本清单：手机上已有的那份继续用；这里只用先锋源读一遍并验签，确认这条链路能取到文件
+            // 版本清单：本次安装用手机上已有的那份。这里顺手读一遍线上最新的，读到更新的只缓存给下次启动用。
+            // 这一步不决定安装成败、也不剔除下载源：清单和运行时包放在不同的 Release，
+            // 清单所在的 Release 还没发布时所有源都会读不到，但运行时包照样能下载
             val cfgTag = RuntimeConfig.cachedRelease(l) ?: RuntimeConfig.CONFIG_RELEASE
             val vc = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionCode }.getOrDefault(0)
-            while (true) {
-                val src = repo.next() ?: error("仓库文件的全部下载源都不可用")
-                val host = hostOf(src)
-                val name = RuntimeConfig.labelOf(src)
-                val got = runCatching {
-                    RuntimeConfig.fetchConfig(context,
+            runCatching {
+                for (host in repo.hostsInOrder()) {
+                    val got = RuntimeConfig.fetchConfig(context,
                         RuntimeConfig.byHost(RuntimeConfig.configUrlsFor(cfgTag), host),
                         RuntimeConfig.byHost(RuntimeConfig.sigUrlsFor(cfgTag), host), vc, cfgTag)
-                }.getOrNull()
-                if (got != null) {
-                    // 本次安装仍用手机上已有的配置；线上那份若更新，只缓存给下次启动用
-                    val localV = runCatching { RuntimeConfig.local(context, l, vc)?.configVersion }.getOrNull() ?: -1
-                    if (got.config.configVersion > localV) runCatching { RuntimeConfig.saveCache(l, got.text, cfgTag) }
-                    break
+                    if (got != null) {
+                        val localV = runCatching { RuntimeConfig.local(context, l, vc)?.configVersion }.getOrNull() ?: -1
+                        if (got.config.configVersion > localV) RuntimeConfig.saveCache(l, got.text, cfgTag)
+                        return@runCatching
+                    }
                 }
-                repo.fail()
-                onStage("读取版本清单失败（$name），换源")
             }
 
             val lockEntry = prepareLocks(l, sel, repo, onStage)
