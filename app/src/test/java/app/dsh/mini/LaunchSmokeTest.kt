@@ -81,14 +81,37 @@ class LaunchSmokeTest {
                 assertEquals("展开后宽度应恢复", w0, bar.layoutParams.width)
 
                 // 进入运行态：建网页层、自动跳到 DSH 页、底栏收起
-                set(act, "uiState", uiState("Running"))
+                // 进入运行态（按真实先后：先拿到地址，再切到运行中）。
+                // 不经过「启动中」：那会让圆环进入无限旋转动画，模拟环境里的帧循环停不下来
                 set(act, "engineUrl", "http://127.0.0.1:8787/?token=abc")
-                assertNotNull(act.findViewById<android.widget.FrameLayout>(R.id.web_frame).getChildAt(0))
-                idle()
+                set(act, "uiState", uiState("Running"))
+                val webFrame = act.findViewById<android.widget.FrameLayout>(R.id.web_frame)
+                val wv = webFrame.getChildAt(0) as android.webkit.WebView
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(800))
+                // 模拟环境不会自动给新加进来的网页排布局，手动量一遍，网页有了尺寸才会真正加载
+                val rootView = act.findViewById<View>(R.id.root)
+                rootView.measure(
+                    View.MeasureSpec.makeMeasureSpec(rootView.width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(rootView.height, View.MeasureSpec.EXACTLY),
+                )
+                rootView.layout(0, 0, rootView.width, rootView.height)
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+                val screenW = act.findViewById<View>(R.id.root).width
+                assertEquals("运行中应自动跳到 DSH 页：网页层应在屏内", 0f, webFrame.translationX)
+                assertEquals("运行中首页应滑出屏幕", -screenW.toFloat(), act.findViewById<View>(R.id.home_root).translationX)
+                // 预热后的正式加载恰好发生一次；之后页面自己改写地址（去 token、路由变化）再刷新界面，不得被重载回目标地址
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+                val loads = { (webFrame.getChildAt(0) as android.webkit.WebView).url }
+                assertTrue("预热后应已加载目标地址", loads()!!.startsWith("http://127.0.0.1:8787/"))
+                (webFrame.getChildAt(0) as android.webkit.WebView).loadUrl("http://127.0.0.1:8787/#/chat")
+                set(act, "permTick", 1)
+                set(act, "configOrigin", "版本清单已更新")
+                assertEquals("页面改写地址后，刷新界面不得把网页重载回目标地址", "http://127.0.0.1:8787/#/chat", loads())
                 // 关闭引擎：网页层销毁、回首页
                 set(act, "uiState", uiState("IdleReady"))
                 set(act, "engineUrl", null)
-                assertEquals(0, act.findViewById<android.widget.FrameLayout>(R.id.web_frame).childCount)
+                assertEquals(0, webFrame.childCount)
+                assertEquals("引擎退出后应回到首页", 0f, act.findViewById<View>(R.id.home_root).translationX)
 
                 // 各类弹窗开关一次：能弹出、能关闭
                 for (flag in listOf("showThemeDialog", "showReinstallDialog", "showClearCredDialog", "showLogDialog", "showDowngradeDialog")) {

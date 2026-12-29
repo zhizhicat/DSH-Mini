@@ -481,6 +481,9 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         engineUrl = url
                         uiState = UiState.Running
+                        // 启动成功自动进 DSH 页（受设置开关控制）：在这里直接翻页，
+                        // 不依赖刷新流程里的联动判断，避免状态先后顺序导致漏跳
+                        if (autoEnter) page = 1
                         EngineService.update(this@MainActivity)  // v112：通知文字随就绪状态更新
                     }
                 },
@@ -730,7 +733,6 @@ class MainActivity : ComponentActivity() {
 
     // ---- 页面与底栏的动画状态 ----
     private val pages = ArrayList<View>()                  // [首页, 网页, 设置]
-    private val pageTarget = FloatArray(3)                 // 各页目标横向偏移（px）
     private var screenWpx = 0
     private var pageAnim: ArrayList<ViewPropertyAnimator>? = null
     private var barFullW = 0
@@ -973,25 +975,32 @@ class MainActivity : ComponentActivity() {
         val w = screenWpx.toFloat()
         if (w <= 0f) return
         if (!pageInit) {
+            // 首次：三页按序号排到右侧屏幕外，首页在屏内
             pageInit = true
-            for (i in 0..2) { pageTarget[i] = i * w; pages[i].translationX = pageTarget[i] }
+            for (i in 0..2) pages[i].translationX = i * w
         }
+        // 位置一律读「页面此刻实际在哪」（动画进行中就是中途位置），与 v113 的 Animatable.value 同义；
+        // 曾经用「目标位置」记账，刷新打断动画后会把页面错当成已到位，结果不再补动画（自动进 DSH 页失灵的根因）
         pageAnim?.forEach { it.cancel() }
         val anims = ArrayList<ViewPropertyAnimator>()
-        val a = (0..2).filter { it != page }.minByOrNull { kotlin.math.abs(pageTarget[it]) }!!
+        fun pos(p: Int): Float {
+            val x = pages[p].translationX
+            return if (x.isNaN()) 0f else x
+        }
+        val a = (0..2).filter { it != page }.minByOrNull { kotlin.math.abs(pos(it)) }!!
         val dir = if (page > a) 1f else -1f
-        val from = pageTarget[page]
-        if (from * dir < 0f || kotlin.math.abs(from) > w) pageTarget[page] = dir * w
+        val from = pos(page)
+        // 新页不在来向一侧（或在更远处）→ 先瞬移到屏幕外（看不见，无感）
+        if (from * dir < 0f || kotlin.math.abs(from) > w) pages[page].translationX = dir * w
         for (p in 0..2) {
-            val pos = pageTarget[p]
+            val cur = pos(p)
             val target = when {
                 p == page -> 0f
-                p == a && kotlin.math.abs(pos) < w -> -dir * w
-                kotlin.math.abs(pos) >= w -> pos
-                else -> if (pos < 0f) -w else w
+                p == a && kotlin.math.abs(cur) < w -> -dir * w       // 正在离场的旧页
+                kotlin.math.abs(cur) >= w -> cur                      // 已在屏幕外：原地不动
+                else -> if (cur < 0f) -w else w                       // 被打断停在屏幕内的页：就近退出
             }
-            pageTarget[p] = target
-            if (target != pos) anims.add(pages[p].animate().translationX(target).setDuration(250).setInterpolator(fastSlow))
+            if (target != cur) anims.add(pages[p].animate().translationX(target).setDuration(250).setInterpolator(fastSlow))
         }
         pageAnim = anims
         // 进入 DSH 页自动收起底栏；离开自动展开
@@ -1094,19 +1103,28 @@ class MainActivity : ComponentActivity() {
         val url = engineUrl
         if (uiState == UiState.Running && url != null) {
             if (webView == null || webUrl != url) createWebView(url)
-            // 只在页面不在目标地址时加载：反复 loadUrl 会把 dsh 界面重置回加载画面
+            // 每个目标地址只主动加载一次（加载后由页面自己导航）。
+            // v113 用「当前地址是否以目标地址开头」判断，页面一改写地址（去掉 token、路由变化）就会被判成未加载
+            // 而反复重载；这里改为按「是否已对这个地址发起过加载」判断，切回 DSH 页不再刷新
             val wv = webView ?: return
-            val cur = wv.url
-            val notLoaded = cur == null || cur.startsWith("data:") || cur == "about:blank" ||
-                !cur.startsWith(url.substringBefore("&token="))
-            if (wv.height > 0 && notLoaded) wv.loadUrl(url)
+            if (webLoadedFor != url && wv.height > 0) loadWebTarget(wv, url)
         } else if (webView != null) {
             webFrame.removeAllViews()
             runCatching { webView?.destroy() }
             webView = null
             webUrl = null
+            webLoadedFor = null
             webRecreate = 0
         }
+    }
+
+    private var webLoadedFor: String? = null
+
+    /** 对目标地址发起一次加载并记账（预热与兜底两条路径共用，保证只加载一次） */
+    private fun loadWebTarget(w: WebView, target: String) {
+        if (webLoadedFor == target) return
+        webLoadedFor = target
+        w.loadUrl(target)
     }
 
     /** 布局坏道自愈：整个销毁重建 WebView 并重载（上限 2 次） */
@@ -1115,6 +1133,7 @@ class MainActivity : ComponentActivity() {
         webFrame.removeAllViews()
         runCatching { webView?.destroy() }
         webView = null
+        webLoadedFor = null   // 新建的 WebView 要重新加载一次
         createWebView(url)
     }
 
@@ -1289,10 +1308,10 @@ class MainActivity : ComponentActivity() {
         // 等 View 有尺寸且预热完成后加载真正的 WebUI
         fun loadWhenSized(w: WebView, target: String, tries: Int) {
             if (w.height > 0) {
-                w.postDelayed({ w.loadUrl(target) }, 120)
+                w.postDelayed({ loadWebTarget(w, target) }, 120)
                 return
             }
-            if (tries <= 0) { w.loadUrl(target); return }
+            if (tries <= 0) { loadWebTarget(w, target); return }
             w.postDelayed({ loadWhenSized(w, target, tries - 1) }, 60)
         }
         wv.post { loadWhenSized(wv, url, 50) }
