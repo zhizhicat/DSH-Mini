@@ -225,7 +225,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        bindViews()
         if (Build.VERSION.SDK_INT >= 33) {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -244,6 +243,7 @@ class MainActivity : ComponentActivity() {
         autoEnter = getSharedPreferences("dsh_settings", MODE_PRIVATE).getBoolean("auto_enter_dsh", true)
         themeMode = getSharedPreferences("dsh_settings", MODE_PRIVATE).getString("theme_mode", "system") ?: "system"
         setContentView(R.layout.activity_main)
+        bindViews()
         setupViews()
         renderNow()
     }

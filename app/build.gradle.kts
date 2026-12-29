@@ -54,6 +54,9 @@ android {
     lint {
         disable += listOf("ExpiredTargetSdkVersion")
     }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -70,4 +73,8 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.core:core:1.13.1")
+    // 仅本机自检用（不进安装包）：在电脑上模拟安卓启动一遍界面，交付前先跑，防止闪退包发出去
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.jetbrains.kotlin:kotlin-reflect:2.0.21")
 }
