@@ -117,7 +117,7 @@ class InstallFlowTest {
         val text = f!!.readText()
         assertTrue(text.contains("IllegalStateException"))
         assertTrue(text.contains("boom"))
-        assertEquals(1, CrashLog.all(ctx).size)
+        assertEquals(CrashLog.all(ctx).joinToString(" || ") { it.name + ": " + it.readLines().take(4).joinToString(" / ") }, 1, CrashLog.all(ctx).size)
         CrashLog.markRead(f)
         assertNull(CrashLog.unread(ctx))
     }

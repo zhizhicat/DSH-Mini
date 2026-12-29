@@ -74,7 +74,7 @@ object RuntimeConfig {
     private const val PUBKEY_ASSET = "config-pubkey.pem"
 
     /** 这份配置所在的 Release（发新版若带了新配置，改成新的标签；APK 内置的默认配置也来自这个 Release） */
-    const val CONFIG_RELEASE = "0.0.1-v115"
+    const val CONFIG_RELEASE = "0.0.1-v116"
 
     private const val RELEASE_URL = "https://github.com/zhizhicat/DSH-Mini/releases/download"
     /** 加速镜像（前缀 + 原地址）：读配置时直连在前、镜像在后依次尝试 */
@@ -306,6 +306,10 @@ object RuntimeConfig {
 
     /** 下载类文件（运行时包、锁文件包）的体积硬上限；配置里写的 size 另行逐个限制 */
     const val MAX_DOWNLOAD_BYTES = 400L * 1024 * 1024
+
+    /** 运行时包分段下载（v116）：同时下载的段数；文件小于 段数×最小段长 时只分 1 段（单连接） */
+    const val DOWNLOAD_SEGMENTS = 4
+    const val DOWNLOAD_MIN_SEGMENT_BYTES = 4L * 1024 * 1024
 
     private fun readText(url: String, timeoutMs: Int = 8_000): String =
         String(download(url, timeoutMs), Charsets.UTF_8)

@@ -2,7 +2,7 @@
   "schema": 2,
   "configVersion": 7,
   "minAppVersion": 109,
-  "configRelease": "0.0.1-v115",
+  "configRelease": "0.0.1-v116",
   "sources": {
     "bundle": [
       "https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz",

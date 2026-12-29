@@ -257,76 +257,32 @@ object RuntimeInstaller {
     val androidCompatShimPath: (Layout) -> File = { File(it.compatDir, "android-compat-shim.cjs") }
 
     /**
-     * 运行时包的断点记录（与 .part 文件同目录）：版本标签与总长度。
-     * 用户改选了别的 Node 版本（标签不同）则 .part 作废重下。
+     * 运行时包的断点记录（与 .part 文件同目录）：版本标签、总长度与各段已完成字节数。
+     * 用户改选了别的 Node 版本（标签不同）则 .part 作废重下；没有分段数组的旧格式记录同样作废。
      */
     private fun partMeta(l: Layout, tag: String): JSONObject? = runCatching {
         val o = JSONObject(File(l.tmpDir, "runtime-bundle.part.json").readText())
-        if (o.getString("tag") == tag) o else null
+        if (o.getString("tag") == tag && o.has("segs")) o else null
     }.getOrNull()
 
+    /** 已下载的字节数：分段文件的长度固定等于总长，要从断点记录里累加各段 */
+    private fun downloadedBytes(meta: JSONObject?): Long {
+        val segs = meta?.optJSONArray("segs") ?: return 0L
+        return (0 until segs.length()).sumOf { segs.getLong(it) }
+    }
+
     /**
-     * 可续传下载：已有 .part 就带 Range 头从断点续传；源不认 Range（回 200）或应答的起点对不上则清掉重来。
-     * 换源时 .part 保留，接着已下载的部分继续。
-     * 首次连接把标签与总长度记到 runtime-bundle.part.json；下完校验长度。
-     * [expected]：配置里写明的文件长度（>0 时服务器声明的总长必须与它一致，多一个字节都中止）；0 时只受硬上限约束。
-     * 返回是否用到了续传段（调用方据此在解压失败时判断坏段）。
+     * 运行时包下载（v116 起分段同时下载，见 [SegmentedDownload]）：按段续传，换源时已下载部分保留；
+     * 源不认分段则单连接从头下。下完由调用方校验长度与 SHA-256。
+     * 返回是否用到了续传数据（调用方据此在解压失败时判断坏段）。
      */
     private fun downloadResumable(
         l: Layout, tag: String, url: String, part: File, meta: JSONObject?, expected: Long, onFraction: (Double) -> Unit,
     ): Boolean {
         val cap = if (expected > 0) expected else RuntimeConfig.MAX_DOWNLOAD_BYTES
-        val have = if (meta != null && part.isFile) part.length() else 0L
-        val recorded = meta?.getLong("length") ?: -1L
-        if (have > 0 && have >= recorded) return true  // 记录显示已完整，直接交给校验
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 15000
-        conn.readTimeout = 30000
-        conn.instanceFollowRedirects = true
-        if (have > 0) conn.setRequestProperty("Range", "bytes=$have-")
-        conn.connect()
-        if (have > 0 && conn.responseCode != 206) {
-            conn.disconnect()
-            part.delete()
-            return downloadResumable(l, tag, url, part, null, expected, onFraction)
-        }
-        check(conn.responseCode in 200..299) { "download failed: HTTP ${conn.responseCode}" }
-        // Content-Range: bytes 1000-9999/10000 → 起点与总长都要核对（206 的 Content-Length 只是剩余长度）。
-        // v113：起点必须等于已有的字节数，否则这个源给的不是接着同一位置，丢掉断点从头发；
-        // 换源时保留已下载部分（各源文件相同，整体 SHA-256 仍做最终校验）。
-        val contentRange = if (have > 0) {
-            Regex("bytes\\s+(\\d+)-(\\d+)/(\\d+)\\s*$").find(conn.getHeaderField("Content-Range") ?: "")
-                ?: error("download resume: no Content-Range")
-        } else null
-        if (contentRange != null && contentRange.groupValues[1].toLong() != have) {
-            conn.disconnect()
-            part.delete()
-            return downloadResumable(l, tag, url, part, null, expected, onFraction)
-        }
-        val total = contentRange?.groupValues?.get(3)?.toLong() ?: conn.contentLengthLong
-        check(total > 0) { "download failed: no length" }
-        check(expected <= 0 || total == expected) { "download size mismatch: $total，清单写的是 $expected" }
-        check(total <= cap) { "download too large: $total" }
-        File(l.tmpDir, "runtime-bundle.part.json").writeText(
-            JSONObject().put("tag", tag).put("length", total).put("url", url).toString()
+        return SegmentedDownload().download(
+            url, part, File(l.tmpDir, "runtime-bundle.part.json"), tag, expected, cap, onFraction,
         )
-        conn.inputStream.use { input ->
-            FileOutputStream(part, have > 0).use { out ->
-                val buf = ByteArray(65536)
-                var read = 0L
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                    read += n
-                    check(have + read <= total) { "download exceeds declared length" }
-                    onFraction(((have + read).toDouble() / total).coerceIn(0.0, 1.0))
-                }
-            }
-        }
-        conn.disconnect()
-        check(part.length() == total) { "download incomplete: ${part.length()}/$total" }
-        return have > 0
     }
 
     /**
@@ -368,7 +324,7 @@ object RuntimeInstaller {
                     val src = repo.next() ?: break
                     try {
                         val m = partMeta(l, sel.bundleTag)
-                        val have = if (m != null && part.isFile) part.length() else 0L
+                        val have = if (m != null && part.isFile) downloadedBytes(m) else 0L
                         onStage(if (have > 0) "继续下载运行时（${RuntimeConfig.labelOf(src)}，已有 $have 字节）" else "下载运行时（${RuntimeConfig.labelOf(src)}）")
                         resumed = downloadResumable(l, sel.bundleTag, src, part, m, sel.bundleSize, onDownloadProgress)
                         // 下载后、解压前核对内容：长度与 SHA-256 都要与已签名配置里写的一致，否则丢弃并换下一个源
