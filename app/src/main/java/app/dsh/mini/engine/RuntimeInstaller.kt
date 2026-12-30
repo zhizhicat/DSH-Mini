@@ -241,15 +241,14 @@ object RuntimeInstaller {
             )
         }
 
-        // 3) node-pty 的 linux-arm64 预编译包禁用：伪装 platform=linux 后
-        //    node-gyp-build 会选中这个 glibc 编译的 pty.node，bionic 加载/执行行为不可靠；
-        //    改名让它明确报错（MODULE_NOT_FOUND）而不是疑似段错误。代价是终端功能不可用。
-        //    （此项是登录崩溃排查期间定下的做法，因上面的可靠性问题继续保留。）
+        // 3) node-pty 的 linux-arm64 预编译包：v56~v117 曾在启动时改名隐藏（登录崩溃排查期间的做法，
+        //    当时崩溃真因后来确认是自编 bash/node，与此无关）。v118 起放开：不再隐藏，已隐藏的改回原名，
+        //    让它在真机上给出真实的加载结果（预计报缺 glibc 库，终端仍不可用，下一步为安卓单独编译）。
         runCatching {
             val ptyPrebuilds = File(l.dshDir, "node_modules/node-pty/prebuilds/linux-arm64")
             val disabled = File(l.dshDir, "node_modules/node-pty/prebuilds/linux-arm64.disabled")
-            if (ptyPrebuilds.isDirectory && !disabled.isDirectory) {
-                ptyPrebuilds.renameTo(disabled)
+            if (!ptyPrebuilds.exists() && disabled.isDirectory) {
+                disabled.renameTo(ptyPrebuilds)
             }
         }
     }
