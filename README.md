@@ -6,7 +6,7 @@ DSH-Mini 是一个安卓壳应用，让 DSH（`@deepseek-ai/dsh`）能在手机�
 
 ## 当前状态
 
-**测试阶段。** 当前版本 `0.0.1-v120`。
+**测试阶段。** 当前版本 `0.0.1-v121`。
 
 - 能做什么：安装运行时、启动 DSH、登录、对话、上传附件、在终端里执行命令、读写手机上的文件。
 - 已知限制：DSH 的沙箱在安卓上不存在，命令直接在应用的工作区里执行，没有额外的隔离。
@@ -101,6 +101,23 @@ app.dsh.mini/
 
 APK 通过固定地址读取 GitHub Release 里的 `config.json`，每份配置都带签名，APK 验证通过才会使用。
 配置里有一个指针，指向最新配置所在的 Release；只发 APK 的新版本不需要重新上传配置。
+
+`config.json` 的 `sources` 从 v121 起是这样写的：
+
+```json
+"sources": {
+  "githubMirrors": ["https://gh-proxy.com/", "..."],
+  "npmRegistry": ["https://registry.npmmirror.com", "..."],
+  "bundle": "https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz",
+  "locks": "https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/dsh-locks.tar.gz"
+}
+```
+
+仓库类文件只写一条 GitHub 直连地址，镜像只写前缀。App 下载时先把直连地址排在第一位，再把每个镜像前缀拼在同一个地址前面，得到全部可用的下载地址。
+所以新增一个镜像只需要改配置，不需要发新版 App。
+配置文件自己也是按这份镜像清单去下载的。
+
+这份配置的格式编号是 3。v120 及更早的版本不认识这个编号，会改用安装包里自带的那份旧配置，能继续使用，但看不到新配置里的内容。
 
 ## 构建
 
