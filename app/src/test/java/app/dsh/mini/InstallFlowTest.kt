@@ -144,7 +144,8 @@ class InstallFlowTest {
             Regex("\"dshVersions\": \\[.*?\\]", RegexOption.DOT_MATCHES_ALL).replaceFirst(t, replacement)
         val legacy = "\"dsh\": [{\"version\": \"0.3.0-rc.4\", \"published\": \"2026-12-17\", \"node\": \"\"}]"
         val modern = "\"dshVersions\": [\"0.3.0-rc.5\"]"
-        assertEquals(29, dshOf(text).size)
+        assertEquals(17, dshOf(text).size)
+        assertTrue(dshOf(text).none { it.contains("-alpha.") })
         assertEquals("0.3.0-rc.5", dshOf(text).last())
         assertEquals(listOf("0.3.0-rc.5"), dshOf(withoutDshVersions(text, modern)))
         assertEquals(listOf("0.3.0-rc.4"), dshOf(withoutDshVersions(text, legacy)))

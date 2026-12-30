@@ -109,7 +109,7 @@ object RuntimeConfig {
     private const val PUBKEY_ASSET = "config-pubkey.pem"
 
     /** 这份配置所在的 Release（发新版若带了新配置，改成新的标签；APK 内置的默认配置也来自这个 Release） */
-    const val CONFIG_RELEASE = "0.0.1-v122"
+    const val CONFIG_RELEASE = "0.0.1-v123"
 
     private const val RELEASE_URL = "https://github.com/zhizhicat/DSH-Mini/releases/download"
     /** 直连 GitHub 的地址前缀；配置不可用时界面分组只认它 */
