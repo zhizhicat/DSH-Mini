@@ -482,6 +482,7 @@ class MainActivity : ComponentActivity() {
             runCatching { RuntimeInstaller.extractNativeBinding(this@MainActivity, layout) }
             // 释放 Termux 版 bash 及其运行库（幂等，按 lib/.bash-runtime 戳文件判断是否重做）
             runCatching { RuntimeInstaller.ensureBashRuntime(this@MainActivity, layout) }
+            runCatching { RuntimeInstaller.ensureGnuRuntime(this@MainActivity, layout) }
                 .onFailure {
                     android.util.Log.w("DSHMini", "bash runtime extract failed", it)
                 }

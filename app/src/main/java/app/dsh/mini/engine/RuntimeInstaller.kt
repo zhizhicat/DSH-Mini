@@ -493,6 +493,59 @@ object RuntimeInstaller {
         stamp.writeText(BASH_RUNTIME_STAMP)
     }
 
+    /** GNU 命令行工具标识：与 collect-termux-gnu.py 产出的 termux-gnu-source.json 对应，变化即重新释放。 */
+    private const val GNU_RUNTIME_STAMP = "termux-gnu-1d6734f6f9d4"
+
+    /**
+     * 释放 GNU 命令行工具（coreutils / findutils / grep / gawk）及其运行库，幂等，紧跟 ensureBashRuntime 调用。
+     *
+     * 背景（v120）：安卓自带 Toybox 缺 12 个 GNU 选项，DSH 内的 AI 命令频繁踩空；栀栀拍板全部补齐。
+     * 来源：tools/android/collect-termux-gnu.py 从 Termux 官方 apt 源收集。
+     * 落位：程序进 <bash>/bin（PATH 里排在 /system/bin 之前，GNU 版优先），库进 <bash>/lib（LD_LIBRARY_PATH 已含）。
+     * 命令别名（coreutils 的 100 个名字、awk→gawk）用硬链接指向同一文件，不重复占空间；硬链接失败则复制。
+     * 以 bin/.gnu-runtime 戳文件判断是否需要重做。
+     */
+    fun ensureGnuRuntime(context: Context, l: Layout) {
+        val stamp = File(l.binDir, ".gnu-runtime")
+        if (stamp.isFile && stamp.readText().trim() == GNU_RUNTIME_STAMP) return
+
+        l.binDir.mkdirs()
+        l.bashLibDir.mkdirs()
+        fun copy(src: String, dst: File) {
+            context.assets.open(src).use { input -> FileOutputStream(dst).use { input.copyTo(it) } }
+        }
+        val bins = context.assets.list("runtime/gnu").orEmpty()
+        check(bins.isNotEmpty()) { "runtime/gnu assets missing" }
+        for (name in bins) copy("runtime/gnu/$name", File(l.binDir, name))
+        val libs = context.assets.list("runtime/gnu-lib").orEmpty()
+        check(libs.isNotEmpty()) { "runtime/gnu-lib assets missing" }
+        for (name in libs) copy("runtime/gnu-lib/$name", File(l.bashLibDir, name))
+        val names = context.assets.open("runtime/gnu-names.txt").bufferedReader().readLines()
+            .filter { it.contains('\t') }.map { it.substringBefore('\t') to it.substringAfter('\t') }
+        check(names.size >= 100) { "gnu-names.txt unexpectedly short: ${names.size}" }
+        for ((alias, target) in names) {
+            if (alias == target) continue
+            val src = File(l.binDir, target)
+            val dst = File(l.binDir, alias)
+            check(src.isFile) { "gnu target missing: $target" }
+            if (dst.exists() && java.nio.file.Files.isSameFile(src.toPath(), dst.toPath())) continue
+            dst.delete()
+            try {
+                android.system.Os.link(src.absolutePath, dst.absolutePath)
+            } catch (e: Exception) {
+                copy("runtime/gnu/$target", dst)
+            } catch (e: UnsatisfiedLinkError) {
+                copy("runtime/gnu/$target", dst)
+            }
+        }
+        for (f in l.binDir.listFiles().orEmpty()) {
+            if (f.name.startsWith(".")) continue
+            f.setExecutable(true, false)
+            f.setReadable(true, false)
+        }
+        stamp.writeText(GNU_RUNTIME_STAMP)
+    }
+
     /**
      * 合并安卓系统 CA（/system/etc/security/cacerts）成一份 PEM 落到 tmp/cacert.pem。
      * Termux 版 node 在安卓上没有可用的默认证书库，凡是它发起的 HTTPS（引擎、npm 安装）
@@ -858,6 +911,7 @@ object RuntimeInstaller {
             setPendingInstall(l)
             onStage("释放 bash")
             ensureBashRuntime(context, l)
+            ensureGnuRuntime(context, l)
             onProgress(0.05)
 
             onStage("探测下载源")
