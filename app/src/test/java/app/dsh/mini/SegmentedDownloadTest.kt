@@ -36,7 +36,7 @@ class SegmentedDownloadTest {
         /** 返回的 Content-Range 起点偏移量，用来模拟起点对不上 */
         private val lieAboutStart: Long = 0,
     ) : RangeConnector {
-        val requests = mutableListOf<Pair<Long, Long?>>()
+        val requests = java.util.Collections.synchronizedList(mutableListOf<Pair<Long, Long?>>())
         override fun connect(url: String, start: Long, end: Long?): RangeResponse {
             requests.add(start to end)
             if (!honorRange) return RangeResponse(200, null) { ByteArrayInputStream(data) }
@@ -66,13 +66,16 @@ class SegmentedDownloadTest {
         val part = tmp("a.part"); val meta = File(part.parentFile, "a.json")
         assertFalse(run(d, fake, part, meta))
         assertArrayEquals(d, part.readBytes())
-        // 第一个请求是开区间的探测（当作第 0 段），其余三段各一次有界请求，起点正好接在前一段末尾
+        // 第一个请求是开区间的探测（当作第 0 段），其余三段各一次有界请求，起点正好接在前一段末尾。
+        // 三段是并发发出的，到达顺序不固定，所以只比对「这三次请求的集合」，不比对下标
+        // （2026-12-30：按下标比对时在完整构建里偶发失败，单独重跑通过）
         assertEquals(4, fake.requests.size)
         assertEquals(0L to null, fake.requests[0])
         val seg = 400_000L / 4
-        assertEquals(seg to (2 * seg - 1), fake.requests[1])
-        assertEquals(2 * seg to (3 * seg - 1), fake.requests[2])
-        assertEquals(3 * seg to (400_000L - 1), fake.requests[3])
+        assertEquals(
+            setOf(seg to (2 * seg - 1), 2 * seg to (3 * seg - 1), 3 * seg to (400_000L - 1)),
+            fake.requests.drop(1).toSet(),
+        )
         assertFalse("下完断点记录应删除", meta.exists())
     }
 
