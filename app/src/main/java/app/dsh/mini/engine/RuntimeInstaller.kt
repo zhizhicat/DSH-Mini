@@ -241,14 +241,32 @@ object RuntimeInstaller {
             )
         }
 
-        // 3) node-pty 的 linux-arm64 预编译包：v56~v117 曾在启动时改名隐藏（登录崩溃排查期间的做法，
-        //    当时崩溃真因后来确认是自编 bash/node，与此无关）。v118 起放开：不再隐藏，已隐藏的改回原名，
-        //    让它在真机上给出真实的加载结果（预计报缺 glibc 库，终端仍不可用，下一步为安卓单独编译）。
+        // 3) node-pty 的原生文件换成安卓版：npm 包自带的 prebuilds/linux-arm64/pty.node 是 glibc
+        //    编译的（依赖 libutil.so.1 等 6 个安卓没有的系统库），加载即失败，终端不可用。
+        //    v56~v117 曾把该目录改名隐藏；v118~v119 改为放开观察；v119 起用 tools/pty-android/build.sh
+        //    按 node-pty 1.2.0-beta.15 源码重编的安卓版覆盖它（App 内置，见 assets/runtime/pty）。
+        //    幂等：内容相同则不动；切换 DSH 版本会重新解压出 glibc 版，下次启动自动再换上。
+        //    ⚠️ DSH 换用别的 node-pty 版本时需同步重编（JS 与原生接口要配套）。
         runCatching {
-            val ptyPrebuilds = File(l.dshDir, "node_modules/node-pty/prebuilds/linux-arm64")
+            val prebuilds = File(l.dshDir, "node_modules/node-pty/prebuilds/linux-arm64")
             val disabled = File(l.dshDir, "node_modules/node-pty/prebuilds/linux-arm64.disabled")
-            if (!ptyPrebuilds.exists() && disabled.isDirectory) {
-                disabled.renameTo(ptyPrebuilds)
+            if (!prebuilds.exists() && disabled.isDirectory) disabled.renameTo(prebuilds)
+            val target = File(prebuilds, "pty.node")
+            val asset = context.assets.open("runtime/pty/android-arm64/pty.node").use { it.readBytes() }
+            val assetSha = sha256Of(asset.inputStream())
+            if (!prebuilds.isDirectory) prebuilds.mkdirs()
+            // 目标不存在或读取失败时 getOrNull 为 null，同样进入替换分支
+            val targetSha = runCatching { sha256Of(target) }.getOrNull()
+            if (targetSha != assetSha) {
+                val tmp = File(prebuilds, ".pty.node.tmp")
+                tmp.writeBytes(asset)
+                if (!tmp.renameTo(target)) {
+                    // 目标已存在时 rename 可能失败：先删再改名
+                    target.delete()
+                    check(tmp.renameTo(target)) { "replace pty.node failed" }
+                }
+                target.setReadable(true, false)
+                target.setExecutable(true, false)
             }
         }
     }
