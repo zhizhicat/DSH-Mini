@@ -27,8 +27,20 @@ object RuntimeConfig {
     /** sha256 / size：运行时包下载后必须核对（v110 起，配置里必填） */
     data class NodeEntry(val version: String, val bundleTag: String, val bundleUrls: List<String>, val sha256: String, val size: Long)
     data class DshEntry(val version: String, val published: String, val node: String)
-    /** lock：单个锁文件的地址模板（带 {version}）。v109 专用；v110 起改用打包的 locks（见下），不再读这里 */
-    data class Sources(val npmRegistry: List<String>, val lock: List<String> = emptyList())
+    /**
+     * 下载源（v121 起）：仓库类文件只写一条 GitHub 直连地址模板，镜像只写前缀；
+     * 实际地址 = 模板本身（直连，排第一）+ 每个镜像前缀拼在模板前面。
+     */
+    data class Sources(
+        /** 镜像站前缀，必须以 https:// 开头、以 / 结尾，如 https://gh-proxy.com/ */
+        val githubMirrors: List<String>,
+        val npmRegistry: List<String>,
+        /** 运行时包的直连地址模板，带 {tag} {node} */
+        val bundle: String,
+    ) {
+        /** 模板展开成全部地址：直连在前，镜像按配置顺序在后 */
+        fun expand(template: String): List<String> = listOf(template) + githubMirrors.map { it + template }
+    }
     /**
      * 全部 DSH 版本的锁文件打成的一个压缩包（v110 起）：每个版本一个文件，按所选版本取出一份。
      * 下载后先核对 sha256 与 size（都来自已签名的配置），对不上就不使用。
@@ -58,17 +70,38 @@ object RuntimeConfig {
         fun bundleUrls(tag: String, nodeVersion: String): List<String> =
             node.firstOrNull { it.bundleTag == tag && it.version == nodeVersion }?.bundleUrls ?: emptyList()
 
-        /** v109 及以前用的单个锁文件地址：模板带 {version}，按所选 DSH 版本替换 */
-        fun lockUrls(version: String): List<String> =
-            sources.lock.map { it.replace("{version}", version) }
+        /** 直连地址的主机名（分组用；模板地址本身就是直连） */
+        val directHost: String get() = hostOf(sources.bundle)
+
+        /** 仓库源在界面上的分组：直连一组，全部镜像一组；组里有哪些域名完全由配置决定 */
+        val repoGroups: List<SourceGroup> by lazy {
+            listOfNotNull(
+                SourceGroup(ID_GITHUB, "GitHub 直连", listOf(directHost)),
+                SourceGroup(ID_MIRROR, "GitHub 镜像", sources.githubMirrors.map { hostOf(it) }.distinct())
+                    .takeIf { it.hosts.isNotEmpty() },
+            )
+        }
+
+        fun groupById(id: String): SourceGroup? = repoGroups.firstOrNull { it.id == id }
+
+        /** 域名所属的组；不属于任何组时返回域名本身（npm 源等按域名各自成组） */
+        fun groupIdOfHost(host: String): String = repoGroups.firstOrNull { host in it.hosts }?.id ?: host
+
+        /** 源在界面上的名字：有组的写组名，其余按域名 */
+        fun labelOf(url: String): String = labelOf(url, sources.githubMirrors, sources.bundle)
     }
 
-    private const val SCHEMA = 2
+    /** v121：sources 改为「镜像前缀 + 单条模板」，旧版 App 读到会回落到自带的那份配置 */
+    private const val SCHEMA = 3
 
     /** 版本号只允许「数字.数字.数字」加可选的预发布后缀（如 0.3.0-rc.4）；不允许 npm:、URL、空格等 */
     val VERSION_RE = Regex("[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z]+(\\.[0-9A-Za-z]+)*)?")
     private val SHA256_RE = Regex("[0-9a-f]{64}")
     private val TAG_RE = Regex("[0-9A-Za-z._-]+")
+    /** 地址模板：https:// 开头，不含空白；{tag} {node} 等占位符按原样保留，展开时再替换 */
+    private val TEMPLATE_RE = Regex("https://[^\\s\"]+")
+    /** 镜像前缀：https:// 主机名加结尾的 /，后面不再带路径 */
+    private val MIRROR_RE = Regex("https://[A-Za-z0-9.-]+/")
     private const val MAX_CONFIG_BYTES = 1_000_000
     private const val CACHE_NAME = "runtime-config.json"
     private const val CACHE_URL_NAME = "runtime-config.url"
@@ -76,17 +109,18 @@ object RuntimeConfig {
     private const val PUBKEY_ASSET = "config-pubkey.pem"
 
     /** 这份配置所在的 Release（发新版若带了新配置，改成新的标签；APK 内置的默认配置也来自这个 Release） */
-    const val CONFIG_RELEASE = "0.0.1-v116"
+    const val CONFIG_RELEASE = "0.0.1-v121"
 
     private const val RELEASE_URL = "https://github.com/zhizhicat/DSH-Mini/releases/download"
-    /** 加速镜像（前缀 + 原地址）：读配置时直连在前、镜像在后依次尝试 */
-    private val MIRRORS = listOf("https://gh-proxy.com/", "https://cdn.gh-proxy.org/", "https://v4.gh-proxy.org/", "https://v6.gh-proxy.org/", "https://ghproxy.net/")
+    /** 直连 GitHub 的地址前缀；配置不可用时界面分组只认它 */
+    const val DEFAULT_DIRECT_URL = "https://github.com/"
 
-    private fun configUrls(tag: String): List<String> =
-        listOf("$RELEASE_URL/$tag/config.json") + MIRRORS.map { it + RELEASE_URL + "/" + tag + "/config.json" }
+    /** 配置文件自己的地址：直连在前，镜像按调用方给的清单（来自手机上已有的那份配置）依次在后 */
+    fun configUrlsFor(tag: String, mirrors: List<String>): List<String> = listOf("$RELEASE_URL/$tag/config.json") +
+        mirrors.map { it + RELEASE_URL + "/" + tag + "/config.json" }
 
-    private fun sigUrls(tag: String): List<String> =
-        listOf("$RELEASE_URL/$tag/config.sig") + MIRRORS.map { it + RELEASE_URL + "/" + tag + "/config.sig" }
+    fun sigUrlsFor(tag: String, mirrors: List<String>): List<String> = listOf("$RELEASE_URL/$tag/config.sig") +
+        mirrors.map { it + RELEASE_URL + "/" + tag + "/config.sig" }
 
     /** 指针最多跟着跳几次，防止配置写错绕圈 */
     private const val MAX_HOPS = 8
@@ -141,10 +175,12 @@ object RuntimeConfig {
     suspend fun refresh(context: Context, l: RuntimeInstaller.Layout, local: Config?, appVersionCode: Int): FetchResult =
         withContext(Dispatchers.IO) {
         val localV = local?.configVersion ?: -1
+        // 读配置用的镜像清单取自手机上已有的那份（没有就只走直连），所以新增镜像只需改配置
+        val mirrors = local?.sources?.githubMirrors ?: emptyList()
         var tag = cachedRelease(l) ?: CONFIG_RELEASE
         var hops = 0
         while (hops++ < MAX_HOPS) {
-            val r = fetchRelease(context, tag, appVersionCode)
+            val r = fetchRelease(context, tag, mirrors, appVersionCode)
             if (r == null) return@withContext FetchResult.Failed("config unavailable at $tag")
             val c = r.config
             if (c.configVersion < localV) return@withContext FetchResult.UpToDate(checkNotNull(local))
@@ -165,12 +201,8 @@ object RuntimeConfig {
      * 读某个 Release 里的 config.json + config.sig：直连优先，失败再走镜像。
      * 下载失败、缺签名、验签不过、解析被拒都换下一个来源；全部失败返回 null。
      */
-    private fun fetchRelease(context: Context, tag: String, appVersionCode: Int): Fetched? =
-        fetchConfig(context, configUrls(tag), sigUrls(tag), appVersionCode, tag)
-
-    /** 某个 Release 的配置与签名地址（直连在前、镜像在后）；安装链路按先锋源主机从中取一个 */
-    fun configUrlsFor(tag: String): List<String> = configUrls(tag)
-    fun sigUrlsFor(tag: String): List<String> = sigUrls(tag)
+    private fun fetchRelease(context: Context, tag: String, mirrors: List<String>, appVersionCode: Int): Fetched? =
+        fetchConfig(context, configUrlsFor(tag, mirrors), sigUrlsFor(tag, mirrors), appVersionCode, tag)
 
     /**
      * 按给定顺序读配置 + 签名：每份先验签再解析，任一步不过换下一个地址；有一份通过即返回它。
@@ -258,8 +290,7 @@ object RuntimeConfig {
         val release = o.getString("configRelease")
         check(TAG_RE.matches(release)) { "bad configRelease" }
         val src = o.getJSONObject("sources")
-        // 可选数组：字段缺失返回空表
-        fun strings(key: String) = src.optJSONArray(key)?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
+        fun strings(key: String): List<String> = src.optJSONArray(key)?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
         fun sha256(where: String, s: String): String {
             check(SHA256_RE.matches(s)) { "bad sha256 for $where" }
             return s
@@ -268,8 +299,15 @@ object RuntimeConfig {
             check(n in 1..MAX_DOWNLOAD_BYTES) { "bad size for $where" }
             return n
         }
-        val bundleTpl = strings("bundle")
-        check(bundleTpl.isNotEmpty()) { "config has no bundle sources" }
+        fun template(key: String): String = src.getString(key).also {
+            check(TEMPLATE_RE.matches(it)) { "bad $key template" }
+        }
+        val mirrors = strings("githubMirrors").also {
+            check(it.all { m -> MIRROR_RE.matches(m) }) { "bad githubMirrors" }
+        }
+        val npm = strings("npmRegistry")
+        check(npm.isNotEmpty() && npm.all { TEMPLATE_RE.matches(it) }) { "bad npmRegistry" }
+        val sources = Sources(mirrors, npm, template("bundle"))
         val n = o.getJSONArray("node").let { a ->
             List(a.length()) { i ->
                 val e = a.getJSONObject(i)
@@ -277,7 +315,7 @@ object RuntimeConfig {
                 check(VERSION_RE.matches(version)) { "bad node version $version" }
                 val tag = e.getString("bundleTag")
                 check(TAG_RE.matches(tag)) { "bad bundleTag $tag" }
-                NodeEntry(version, tag, bundleTpl.map { it.replace("{tag}", tag).replace("{node}", version) },
+                NodeEntry(version, tag, sources.expand(sources.bundle.replace("{tag}", tag).replace("{node}", version)),
                     sha256("node $version", e.getString("sha256")), size("node $version", e.getLong("size")))
             }
         }
@@ -291,19 +329,20 @@ object RuntimeConfig {
         }
         check(n.isNotEmpty() && d.isNotEmpty()) { "config has no versions" }
         // 打包的锁文件（v110 起）。模板地址与哈希必须成对出现
-        val locksTpl = strings("locks")
+        val locksTpl = src.optString("locks").takeIf { it.isNotEmpty() }
         val locksObj = o.optJSONObject("locks")
-        val locks = if (locksObj == null && locksTpl.isEmpty()) null else {
-            check(locksObj != null && locksTpl.isNotEmpty()) { "config locks incomplete" }
+        val locks = if (locksObj == null && locksTpl == null) null else {
+            check(locksObj != null && locksTpl != null) { "config locks incomplete" }
             val ltag = locksObj.getString("tag")
             check(TAG_RE.matches(ltag)) { "bad locks tag" }
-            Locks(locksTpl.map { it.replace("{tag}", ltag) },
+            check(TEMPLATE_RE.matches(locksTpl)) { "bad locks template" }
+            Locks(sources.expand(locksTpl.replace("{tag}", ltag)),
                 sha256("locks", locksObj.getString("sha256")), size("locks", locksObj.getLong("size")))
         }
         val def = o.getJSONObject("default")
         check(VERSION_RE.matches(def.getString("node")) && VERSION_RE.matches(def.getString("dsh"))) { "bad default versions" }
         return Config(o.optInt("configVersion", 0), SCHEMA, minApp, release,
-            Sources(strings("npmRegistry"), strings("lock")), locks, def.getString("node"), def.getString("dsh"), n, d)
+            sources, locks, def.getString("node"), def.getString("dsh"), n, d)
     }
 
     /** 下载类文件（运行时包、锁文件包）的体积硬上限；配置里写的 size 另行逐个限制 */
@@ -351,32 +390,33 @@ object RuntimeConfig {
     fun hostOf(url: String): String =
         runCatching { URL(url).host }.getOrDefault(url)
 
-    /**
-     * 仓库源分组（v115）：界面上只显示组，探测与失败剔除仍按域名进行。
-     * 具体有哪些域名以线上清单为准；这里只回答「某个域名属于哪一组、这一组叫什么」。
+    /** 仓库源分组（v115 分组，v121 改为由配置推出）：界面上只显示组，探测与失败剔除仍按域名进行。
+     *  直连的域名取自地址模板，镜像的域名取自镜像前缀清单，代码里不再写死任何域名。
      */
     data class SourceGroup(val id: String, val label: String, val hosts: List<String>)
 
-    val REPO_GROUPS = listOf(
-        SourceGroup("github", "GitHub 直连", listOf("github.com", "raw.githubusercontent.com")),
-        SourceGroup("gh-proxy", "gh-proxy 镜像", listOf("gh-proxy.com", "cdn.gh-proxy.org", "v4.gh-proxy.org", "v6.gh-proxy.org", "ghproxy.net")),
+    const val ID_GITHUB = "github"
+    const val ID_MIRROR = "mirror"
+    /** v115~v120 的设置里镜像组存的是这个名字，读到时归到镜像组 */
+    private const val LEGACY_ID_MIRROR = "gh-proxy"
+
+    fun repoGroups(directUrl: String, mirrors: List<String>): List<SourceGroup> = listOfNotNull(
+        SourceGroup(ID_GITHUB, "GitHub 直连", listOf(hostOf(directUrl))),
+        SourceGroup(ID_MIRROR, "GitHub 镜像", mirrors.map { hostOf(it) }.distinct()).takeIf { it.hosts.isNotEmpty() },
     )
 
-    fun groupById(id: String): SourceGroup? = REPO_GROUPS.firstOrNull { it.id == id }
+    /** 设置里存的组名换成现在的组名（旧版的「gh-proxy」与具体域名都归到所在的组；不认识的原样返回） */
+    fun groupIdOfChoice(choice: String, mirrors: List<String>, directUrl: String = DEFAULT_DIRECT_URL): String =
+        if (choice == LEGACY_ID_MIRROR) ID_MIRROR
+        else repoGroups(directUrl, mirrors).firstOrNull { choice in it.hosts || choice == it.id }?.id ?: choice
 
-    /** 域名所属的组；不属于任何组时返回域名本身（npm 源等按域名各自成组） */
-    fun groupIdOfHost(host: String): String = REPO_GROUPS.firstOrNull { host in it.hosts }?.id ?: host
-
-    /** 源在界面上的名字：有组的写组名，其余按域名 */
-    fun labelOf(url: String): String = when (val g = REPO_GROUPS.firstOrNull { hostOf(url) in it.hosts }) {
-        null -> labelOfHost(hostOf(url))
-        else -> g.label
+    /** 源在界面上的名字：直连或镜像写组名，其余按域名。[directUrl] 是直连地址模板，用来认出直连的域名 */
+    fun labelOf(url: String, mirrors: List<String>, directUrl: String = DEFAULT_DIRECT_URL): String {
+        val h = hostOf(url)
+        return repoGroups(directUrl, mirrors).firstOrNull { h in it.hosts }?.label ?: labelOfHost(h)
     }
 
     private fun labelOfHost(host: String): String = when (host) {
-        "github.com", "raw.githubusercontent.com" -> "GitHub 直连"
-        "gh-proxy.com", "cdn.gh-proxy.org", "v4.gh-proxy.org", "v6.gh-proxy.org", "ghproxy.net" -> "gh-proxy 镜像"
-        "cdn.jsdelivr.net" -> "jsDelivr"
         "registry.npmmirror.com" -> "npmmirror"
         "mirrors.huaweicloud.com" -> "华为云"
         "mirrors.cloud.tencent.com" -> "腾讯云"

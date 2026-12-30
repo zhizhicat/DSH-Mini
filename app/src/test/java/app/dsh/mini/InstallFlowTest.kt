@@ -86,14 +86,63 @@ class InstallFlowTest {
         assertNull(order.next())
     }
 
+    /** 内置配置解析一次，下面几个用例共用 */
+    private val cfg by lazy { RuntimeConfig.parse(File("src/main/assets/runtime-default-config.json").readBytes(), 999) }
+
+    /** 分组由配置推出：直连一组、镜像一组；旧版存下的「gh-proxy」归到镜像组；npm 源按域名各自成组 */
     @Test
-    fun hostsBelongToGroupsAndOldChoicesMapOver() {
-        assertEquals("gh-proxy", RuntimeConfig.groupIdOfHost("ghproxy.net"))
-        assertEquals("GitHub 直连", RuntimeConfig.labelOf("https://github.com/x/y"))
-        assertEquals("gh-proxy 镜像", RuntimeConfig.labelOf("https://ghproxy.net/https://github.com/x/y"))
+    fun groupsComeFromConfigAndOldChoicesMapOver() {
+        val groups = cfg.repoGroups
+        assertEquals(listOf("github", "mirror"), groups.map { it.id })
+        assertEquals(listOf("github.com"), groups[0].hosts)
+        val mirrorHosts = cfg.sources.githubMirrors.map { RuntimeConfig.hostOf(it) }
+        assertEquals(mirrorHosts, groups[1].hosts)
+        assertTrue("ghproxy.net" in mirrorHosts)
+        assertEquals("GitHub 直连", cfg.labelOf("https://github.com/x/y"))
+        assertEquals("GitHub 镜像", cfg.labelOf("https://ghproxy.net/https://github.com/x/y"))
+        assertEquals("mirror", RuntimeConfig.groupIdOfChoice("gh-proxy", cfg.sources.githubMirrors))
+        assertEquals("mirror", RuntimeConfig.groupIdOfChoice("ghproxy.net", cfg.sources.githubMirrors))
+        assertEquals("github", RuntimeConfig.groupIdOfChoice("github.com", cfg.sources.githubMirrors))
         // npm 源没有分组：按域名各自成组，名字不变
-        assertEquals("registry.npmmirror.com", RuntimeConfig.groupIdOfHost("registry.npmmirror.com"))
-        assertEquals("npmmirror", RuntimeConfig.labelOf("https://registry.npmmirror.com"))
+        assertEquals("registry.npmmirror.com", cfg.groupIdOfHost("registry.npmmirror.com"))
+        assertEquals("npmmirror", cfg.labelOf("https://registry.npmmirror.com"))
+        // 代码里不再写死镜像：清单里没有的域名不会被认成镜像
+        assertEquals("example.com", RuntimeConfig.groupIdOfChoice("example.com", cfg.sources.githubMirrors))
+    }
+
+    /** v121 的拼法：直连地址本身排第一，每个镜像前缀原样拼在它前面 */
+    @Test
+    fun templateExpandsToDirectFirstThenMirrors() {
+        val tpl = "https://github.com/x/{tag}/{node}.tar.gz"
+        val urls = cfg.sources.expand(tpl)
+        assertEquals(1 + cfg.sources.githubMirrors.size, urls.size)
+        assertEquals(tpl, urls.first())
+        assertEquals(cfg.sources.githubMirrors.map { it + tpl }, urls.drop(1))
+        assertEquals(urls, cfg.sources.expand(tpl).distinct())
+        // 运行时包与锁文件包用的是同一拼法
+        val v24 = cfg.bundleUrls(cfg.node.first().bundleTag, "24.24.0")
+        assertEquals(cfg.sources.githubMirrors.map { it + v24.first() }, v24.drop(1))
+        val locks = checkNotNull(cfg.locks)
+        assertEquals("https://gh-proxy.com/" + locks.urls.first(), locks.urls[1])
+        // 读配置文件自己的地址也按同一份镜像清单拼
+        val cu = RuntimeConfig.configUrlsFor("0.0.1-v121", cfg.sources.githubMirrors)
+        assertEquals(1 + cfg.sources.githubMirrors.size, cu.size)
+        assertTrue(cu.first().endsWith("/0.0.1-v121/config.json"))
+        assertTrue(cu[1].startsWith("https://gh-proxy.com/https://github.com/"))
+        assertEquals(1, RuntimeConfig.configUrlsFor("0.0.1-v121", emptyList()).size)
+    }
+
+    /** 旧格式（schema 2：bundle 是数组、没有 githubMirrors）与写错的镜像前缀都必须被拒绝 */
+    @Test
+    fun oldSchemaAndBadMirrorsAreRejected() {
+        val text = File("src/main/assets/runtime-default-config.json").readText()
+        fun rejected(t: String): Boolean = runCatching { RuntimeConfig.parse(t.toByteArray(), 999) }.isFailure
+        assertTrue(rejected(text.replace("\"schema\": 3", "\"schema\": 2")))
+        assertTrue(rejected(text.replace("https://gh-proxy.com/", "https://gh-proxy.com")))
+        assertTrue(rejected(text.replace("https://gh-proxy.com/", "http://gh-proxy.com/")))
+        assertTrue(rejected(text.replace("\"bundle\": \"https://github.com/", "\"bundle\": ")))
+        assertTrue(rejected(text.replace("\"https://registry.npmmirror.com\"", "\"npm\"")))
+        assertTrue(!rejected(text))
     }
 
     @Test
@@ -135,7 +184,7 @@ class InstallFlowTest {
     /** 运行时包地址（v117）：同一个 Release 里的两个 Node 包要按版本取，不能只按标签取第一个 */
     @Test
     fun bundleUrlsDistinguishNodeVersionsInOneRelease() {
-        val cfg = RuntimeConfig.parse(File("src/main/assets/runtime-default-config.json").readBytes(), 999)
+        val cfg = this.cfg
         val tags = cfg.node.map { it.bundleTag }.distinct()
         assertEquals(1, tags.size)
         val tag = tags.single()

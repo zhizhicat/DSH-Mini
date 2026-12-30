@@ -26,7 +26,8 @@ TAG_RE = re.compile(r"[0-9A-Za-z._-]+")
 SHA_RE = re.compile(r"[0-9a-f]{64}")
 BUNDLE_RE = re.compile(r"runtime-bundle-node-([0-9.]+)-aarch64\.tar\.gz")
 RELEASE_URL = "https://github.com/zhizhicat/DSH-Mini/releases/download"
-MIRRORS = ["https://gh-proxy.com/", "https://ghproxy.net/"]
+MIRROR_RE = re.compile(r"https://[A-Za-z0-9.-]+/")
+SCHEMA = 3
 
 
 def sha256(p: pathlib.Path) -> str:
@@ -37,8 +38,9 @@ def sha256(p: pathlib.Path) -> str:
     return h.hexdigest()
 
 
-def urls(template: str) -> list[str]:
-    return [f"{RELEASE_URL}/{{tag}}/{template}"] + [m + RELEASE_URL + "/{tag}/" + template for m in MIRRORS]
+def url(name: str) -> str:
+    """仓库类文件的直连地址模板（v121 起）：镜像前缀在 App 里由 githubMirrors 拼上，这里不再展开"""
+    return f"{RELEASE_URL}/{{tag}}/{name}"
 
 
 def main() -> int:
@@ -65,7 +67,7 @@ def main() -> int:
     if a.locks:
         if not a.locks_tag or not TAG_RE.fullmatch(a.locks_tag):
             sys.exit("--locks 必须同时给出合规的 --locks-tag")
-        cfg["sources"]["locks"] = urls(a.locks.name)
+        cfg["sources"]["locks"] = url(a.locks.name)
         cfg["locks"] = {"tag": a.locks_tag, "sha256": sha256(a.locks), "size": a.locks.stat().st_size}
         print(f"已写入 locks  {cfg['locks']}")
 
@@ -75,6 +77,20 @@ def main() -> int:
         return 0
 
     # ---- 一致性检查 ----
+    if cfg.get("schema") != SCHEMA:
+        problems.append(f"schema 应为 {SCHEMA}（v121 起的「镜像前缀 + 单条模板」格式），现在是 {cfg.get('schema')}")
+    src = cfg["sources"]
+    for k in ("githubMirrors", "npmRegistry"):
+        v = src.get(k)
+        if not isinstance(v, list) or not v:
+            problems.append(f"sources.{k} 必须是非空数组")
+        elif k == "githubMirrors" and not all(MIRROR_RE.fullmatch(m) for m in v):
+            problems.append("sources.githubMirrors 里有不是「https://主机名/」形式的前缀")
+    for k in ("bundle", "locks"):
+        if not isinstance(src.get(k), str) or not src[k].startswith(RELEASE_URL + "/{tag}/"):
+            problems.append(f"sources.{k} 必须是以 {RELEASE_URL}/{{tag}}/ 开头的单条直连地址模板")
+    if src.get("lock") is not None:
+        problems.append("sources.lock 已废弃（v110 起不用），请删除")
     for e in cfg["node"]:
         if not VERSION_RE.fullmatch(e["version"]):
             problems.append(f"node 版本号不合规：{e['version']}")

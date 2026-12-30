@@ -29,12 +29,10 @@ object RuntimeInstaller {
     private const val BUNDLE_PATH_TEMPLATE =
         "zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz"
 
-    // 内置默认下载源（配置不可用时兜底）：直连优先，国内网络自动 fallback 到加速镜像
-    private val BUNDLE_SOURCES = listOf(
-        "https://github.com/$BUNDLE_PATH_TEMPLATE",
-        "https://gh-proxy.com/https://github.com/$BUNDLE_PATH_TEMPLATE",
-        "https://ghproxy.net/https://github.com/$BUNDLE_PATH_TEMPLATE",
-    )
+    // 内置默认下载源（配置不可用时兜底）：直连优先，再按镜像前缀拼出镜像地址（与配置的新格式同一拼法）
+    private const val BUNDLE_TEMPLATE = "https://github.com/$BUNDLE_PATH_TEMPLATE"
+    private val BUNDLE_SOURCES = listOf(BUNDLE_TEMPLATE) +
+        listOf("https://gh-proxy.com/", "https://ghproxy.net/").map { it + BUNDLE_TEMPLATE }
 
     /**
      * 一次安装所用的选择（来自「下载源与版本」页）：
@@ -59,12 +57,15 @@ object RuntimeInstaller {
         /** 用户在设置页点选的源主机（null = 自动，由竞速探测决定） */
         val pinnedBundleHosts: Set<String>? = null,
         val pinnedNpmHosts: Set<String>? = null,
+        /** GitHub 镜像前缀（v121 起）：给阶段文字里的源起名字、给配置文件拼镜像地址用 */
+        val githubMirrors: List<String> = emptyList(),
     )
 
     // 配置不可用时的内置默认选择（没有校验信息，v110 起安装会被拒绝并提示刷新版本清单）
     fun defaultSelection(): Selection = Selection(
         BUNDLE_TAG, DEFAULT_NODE, DSH_KERNEL_VERSION,
         BUNDLE_SOURCES.map { it.replace("{tag}", BUNDLE_TAG).replace("{node}", DEFAULT_NODE) }, NPM_REGISTRY,
+        githubMirrors = listOf("https://gh-proxy.com/", "https://ghproxy.net/"),
     )
 
     /**
@@ -346,12 +347,12 @@ object RuntimeInstaller {
                     try {
                         val m = partMeta(l, metaTag)
                         val have = if (m != null && part.isFile) downloadedBytes(m) else 0L
-                        onStage(if (have > 0) "继续下载运行时（${RuntimeConfig.labelOf(src)}，已有 $have 字节）" else "下载运行时（${RuntimeConfig.labelOf(src)}）")
+                        onStage(if (have > 0) "继续下载运行时（${RuntimeConfig.labelOf(src, sel.githubMirrors)}，已有 $have 字节）" else "下载运行时（${RuntimeConfig.labelOf(src, sel.githubMirrors)}）")
                         resumed = downloadResumable(l, metaTag, src, part, m, sel.bundleSize, onDownloadProgress) { total, n ->
                             // v116-beta2：定下分段数后把阶段文字补全（同一个阶段，耗时记录会并进去）
                             bundleSegments = n
                             bundleBytes = total
-                            onStage(if (n > 1) "下载运行时（${RuntimeConfig.labelOf(src)}，$n 段同时）" else "下载运行时（${RuntimeConfig.labelOf(src)}，单连接）")
+                            onStage(if (n > 1) "下载运行时（${RuntimeConfig.labelOf(src, sel.githubMirrors)}，$n 段同时）" else "下载运行时（${RuntimeConfig.labelOf(src, sel.githubMirrors)}，单连接）")
                         }
                         // 下载后、解压前核对内容：长度与 SHA-256 都要与已签名配置里写的一致，否则丢弃并换下一个源
                         onStage("核对运行时包")
@@ -697,7 +698,7 @@ object RuntimeInstaller {
             } catch (e: Exception) {
                 lastErr = e
                 npm.fail()
-                onStage("npm 源失败（${RuntimeConfig.labelOf(reg)}），换源重试")
+                onStage("npm 源失败（${RuntimeConfig.labelOf(reg, sel.githubMirrors)}），换源重试")
             }
         }
     }
@@ -779,7 +780,7 @@ object RuntimeInstaller {
 
             // 1) 预解析：dry-run 数 add/change 行得总包数 N；失败即依赖不可解析，快败
             npmPhase = "dry-run"
-            onStage("解析内核依赖（${RuntimeConfig.labelOf(registry)}）")
+            onStage("解析内核依赖（${RuntimeConfig.labelOf(registry, sel.githubMirrors)}）")
             val dryProc = ProcessBuilder(npmBaseArgs(l, registry) + listOf(
                 "install", "--prefix", prefix.absolutePath, "--dry-run", sel.dshSpec,
             )).apply { applyNpmEnv(this, l) }.start()
@@ -931,8 +932,8 @@ object RuntimeInstaller {
             runCatching {
                 for (host in repo.hostsInOrder()) {
                     val got = RuntimeConfig.fetchConfig(context,
-                        RuntimeConfig.byHost(RuntimeConfig.configUrlsFor(cfgTag), host),
-                        RuntimeConfig.byHost(RuntimeConfig.sigUrlsFor(cfgTag), host), vc, cfgTag)
+                        RuntimeConfig.byHost(RuntimeConfig.configUrlsFor(cfgTag, sel.githubMirrors), host),
+                        RuntimeConfig.byHost(RuntimeConfig.sigUrlsFor(cfgTag, sel.githubMirrors), host), vc, cfgTag)
                     if (got != null) {
                         val localV = runCatching { RuntimeConfig.local(context, l, vc)?.configVersion }.getOrNull() ?: -1
                         if (got.config.configVersion > localV) RuntimeConfig.saveCache(l, got.text, cfgTag)
@@ -985,7 +986,7 @@ object RuntimeInstaller {
         while (true) {
             val src = repo.next() ?: run { dl.delete(); return null }
             val host = hostOf(src)
-            val name = RuntimeConfig.labelOf(src)
+            val name = RuntimeConfig.labelOf(src, sel.githubMirrors)
             val ok = runCatching {
                 dl.delete()
                 onStage("下载锁文件包（$name）")

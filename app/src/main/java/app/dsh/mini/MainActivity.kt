@@ -336,12 +336,17 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 用户指定的源组（null 或 "auto" = 自动）。v115 起存的是组名（github / gh-proxy 或某个 npm 域名）；
-     * 旧版本存的是具体域名，这里按分组表归到它所在的组，用户之前的选择不丢。
+     * 用户指定的源组（null 或 "auto" = 自动）。v115 起存的是组名（github / mirror 或某个 npm 域名）；
+     * 旧版本存的是具体域名或「gh-proxy」，这里按当前配置的分组归到它所在的组，用户之前的选择不丢。
      */
-    private fun chosenSourceGroup(prefKey: String): String? =
+    private fun chosenSourceGroup(cfg: RuntimeConfig.Config, prefKey: String): String? =
         getSharedPreferences("dsh_settings", MODE_PRIVATE).getString(prefKey, null)
-            ?.takeIf { it != "auto" }?.let { RuntimeConfig.groupIdOfHost(it) }
+            ?.takeIf { it != "auto" }?.let { RuntimeConfig.groupIdOfChoice(it, cfg.sources.githubMirrors) }
+            ?.let { choice -> cfg.repoGroups.firstOrNull { choice in it.hosts }?.id ?: choice }
+
+    /** 源所属的组：有配置按配置的分组，没有配置时只认直连 */
+    private fun groupIdOfHost(host: String): String =
+        appConfig?.groupIdOfHost(host) ?: if (host == RuntimeConfig.hostOf(RuntimeConfig.DEFAULT_DIRECT_URL)) RuntimeConfig.ID_GITHUB else host
 
     /** 当前选择汇总成安装参数：源全集交给安装链路，由竞速探测决定先用哪个；用户点选的源主机随带 */
     private fun currentSelection(): RuntimeInstaller.Selection {
@@ -355,8 +360,9 @@ class MainActivity : ComponentActivity() {
             bundleSources = cfg.bundleUrls(n.bundleTag, n.version),
             npmRegistry = cfg.sources.npmRegistry.first(),
             npmRegistries = cfg.sources.npmRegistry,
-            pinnedBundleHosts = chosenSourceGroup("bundle_source")?.let { RuntimeConfig.groupById(it)?.hosts?.toSet() },
-            pinnedNpmHosts = chosenSourceGroup("npm_source")?.let { setOf(it) },
+            githubMirrors = cfg.sources.githubMirrors,
+            pinnedBundleHosts = chosenSourceGroup(cfg, "bundle_source")?.let { cfg.groupById(it)?.hosts?.toSet() },
+            pinnedNpmHosts = chosenSourceGroup(cfg, "npm_source")?.let { setOf(it) },
             // 运行时包的长度与哈希来自已签名的版本清单，下载后核对
             bundleSha256 = n.sha256,
             bundleSize = n.size,
@@ -1579,7 +1585,7 @@ class MainActivity : ComponentActivity() {
         onPickVersion: (String) -> Unit, onDownload: (() -> Unit)?,
     ) {
         val prefs = getSharedPreferences("dsh_settings", MODE_PRIVATE)
-        val chosenGroup = chosenSourceGroup(prefKey)
+        val chosenGroup = appConfig?.let { chosenSourceGroup(it, prefKey) }
         val line = argb(0.35f, pal.sub)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1617,7 +1623,7 @@ class MainActivity : ComponentActivity() {
             prefs.edit().putString(prefKey, "auto").apply()
         }
         // 源按组显示：同组的几个域名算一项，状态取组内最快的那个；点选记组名，组内谁先响应用谁
-        val groups: Map<String, List<String>> = sources.groupBy { RuntimeConfig.groupIdOfHost(RuntimeConfig.hostOf(it)) }
+        val groups: Map<String, List<String>> = sources.groupBy { groupIdOfHost(RuntimeConfig.hostOf(it)) }
         for ((groupId, groupUrls) in groups) {
             val ms = groupUrls.mapNotNull { probeLatency[it] }.minOrNull()
             val state = when {
@@ -1625,7 +1631,8 @@ class MainActivity : ComponentActivity() {
                 probing -> "测速中…"
                 else -> "不通"
             }
-            chip(RuntimeConfig.labelOf(groupUrls.first()), state, chosenGroup == groupId) {
+            val name = appConfig?.labelOf(groupUrls.first()) ?: RuntimeConfig.labelOf(groupUrls.first(), emptyList())
+            chip(name, state, chosenGroup == groupId) {
                 prefs.edit().putString(prefKey, groupId).apply()
             }
         }

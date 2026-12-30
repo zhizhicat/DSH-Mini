@@ -1,16 +1,15 @@
 {
-  "schema": 2,
-  "configVersion": 7,
-  "minAppVersion": 109,
-  "configRelease": "0.0.1-v116",
+  "schema": 3,
+  "configVersion": 8,
+  "minAppVersion": 124,
+  "configRelease": "0.0.1-v121",
   "sources": {
-    "bundle": [
-      "https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz",
-      "https://gh-proxy.com/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz",
-      "https://cdn.gh-proxy.org/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz",
-      "https://v4.gh-proxy.org/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz",
-      "https://v6.gh-proxy.org/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz",
-      "https://ghproxy.net/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz"
+    "githubMirrors": [
+      "https://gh-proxy.com/",
+      "https://cdn.gh-proxy.org/",
+      "https://v4.gh-proxy.org/",
+      "https://v6.gh-proxy.org/",
+      "https://ghproxy.net/"
     ],
     "npmRegistry": [
       "https://registry.npmmirror.com",
@@ -18,22 +17,8 @@
       "https://mirrors.cloud.tencent.com/npm",
       "https://registry.npmjs.org"
     ],
-    "lock": [
-      "https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json",
-      "https://gh-proxy.com/https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json",
-      "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json",
-      "https://v4.gh-proxy.org/https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json",
-      "https://v6.gh-proxy.org/https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json",
-      "https://ghproxy.net/https://raw.githubusercontent.com/zhizhicat/DSH-Mini/main/locks/dsh-{version}.package-lock.json"
-    ],
-    "locks": [
-      "https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/dsh-locks.tar.gz",
-      "https://gh-proxy.com/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/dsh-locks.tar.gz",
-      "https://cdn.gh-proxy.org/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/dsh-locks.tar.gz",
-      "https://v4.gh-proxy.org/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/dsh-locks.tar.gz",
-      "https://v6.gh-proxy.org/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/dsh-locks.tar.gz",
-      "https://ghproxy.net/https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/dsh-locks.tar.gz"
-    ]
+    "bundle": "https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/runtime-bundle-node-{node}-aarch64.tar.gz",
+    "locks": "https://github.com/zhizhicat/DSH-Mini/releases/download/{tag}/dsh-locks.tar.gz"
   },
   "default": {
     "node": "24.24.0",
