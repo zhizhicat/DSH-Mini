@@ -260,7 +260,7 @@ class MainActivity : ComponentActivity() {
         refreshConfig()
         // 已安装设备的运行时包升级（如自编 node → Termux node）：只换包，内核与数据不动。
         // v110 起不再自动开始：先弹窗说明原因和大小，用户确认才下载
-        if (RuntimeInstaller.needsBundleUpgrade(layout, currentSelection().bundleTag)) pendingBundleUpgrade = currentSelection()
+        if (RuntimeInstaller.needsBundleUpgrade(layout, currentSelection().bundleTag, currentSelection().nodeVersion)) pendingBundleUpgrade = currentSelection()
         autoEnter = getSharedPreferences("dsh_settings", MODE_PRIVATE).getBoolean("auto_enter_dsh", true)
         themeMode = getSharedPreferences("dsh_settings", MODE_PRIVATE).getString("theme_mode", "system") ?: "system"
         crashNotice = CrashLog.unread(this)
@@ -352,7 +352,7 @@ class MainActivity : ComponentActivity() {
             bundleTag = n.bundleTag,
             nodeVersion = n.version,
             dshSpec = "@deepseek-ai/dsh@${d.version}",
-            bundleSources = cfg.bundleUrls(n.bundleTag),
+            bundleSources = cfg.bundleUrls(n.bundleTag, n.version),
             npmRegistry = cfg.sources.npmRegistry.first(),
             npmRegistries = cfg.sources.npmRegistry,
             pinnedBundleHosts = chosenSourceGroup("bundle_source")?.let { RuntimeConfig.groupById(it)?.hosts?.toSet() },
@@ -1500,7 +1500,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     val nSel = chosenNode(cfg) ?: cfg.node.first()
                     val dSel = chosenDsh(cfg) ?: cfg.dsh.first()
-                    val bundleUrls = cfg.bundleUrls(nSel.bundleTag)
+                    val bundleUrls = cfg.bundleUrls(nSel.bundleTag, nSel.version)
                     val npmUrls = cfg.sources.npmRegistry
                     // 进页（或换了 Node 版本导致运行时包地址变化）即并发测速
                     val pk = (bundleUrls + npmUrls).joinToString("|")

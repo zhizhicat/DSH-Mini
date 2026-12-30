@@ -258,7 +258,8 @@ object RuntimeInstaller {
 
     /**
      * 运行时包的断点记录（与 .part 文件同目录）：版本标签、总长度与各段已完成字节数。
-     * 用户改选了别的 Node 版本（标签不同）则 .part 作废重下；没有分段数组的旧格式记录同样作废。
+     * 用户改选了别的运行时包（标签或 Node 版本不同）则 .part 作废重下；没有分段数组的旧格式记录同样作废。
+     * @param tag 断点记录里的标签，调用方传「Release 标签/Node 版本」
      */
     private fun partMeta(l: Layout, tag: String): JSONObject? = runCatching {
         val o = JSONObject(File(l.tmpDir, "runtime-bundle.part.json").readText())
@@ -311,7 +312,9 @@ object RuntimeInstaller {
         val part = File(l.tmpDir, "runtime-bundle.tar.gz.part")
         val partJson = File(l.tmpDir, "runtime-bundle.part.json")
         // 改选了别的版本：旧 .part 作废
-        if (partMeta(l, sel.bundleTag) == null) { part.delete(); partJson.delete() }
+        // v117：断点记录按「标签 + Node 版本」认，同一个 Release 里的两个 Node 包不会互相续传
+        val metaTag = sel.bundleTag + "/" + sel.nodeVersion
+        if (partMeta(l, metaTag) == null) { part.delete(); partJson.delete() }
         try {
             // 最多两轮：第一轮若用了续传段而解压失败（坏段），删 .part 从头再下一轮
             var attempt = 0
@@ -324,10 +327,10 @@ object RuntimeInstaller {
                 while (true) {
                     val src = repo.next() ?: break
                     try {
-                        val m = partMeta(l, sel.bundleTag)
+                        val m = partMeta(l, metaTag)
                         val have = if (m != null && part.isFile) downloadedBytes(m) else 0L
                         onStage(if (have > 0) "继续下载运行时（${RuntimeConfig.labelOf(src)}，已有 $have 字节）" else "下载运行时（${RuntimeConfig.labelOf(src)}）")
-                        resumed = downloadResumable(l, sel.bundleTag, src, part, m, sel.bundleSize, onDownloadProgress) { total, n ->
+                        resumed = downloadResumable(l, metaTag, src, part, m, sel.bundleSize, onDownloadProgress) { total, n ->
                             // v116-beta2：定下分段数后把阶段文字补全（同一个阶段，耗时记录会并进去）
                             bundleSegments = n
                             bundleBytes = total
@@ -541,9 +544,14 @@ object RuntimeInstaller {
      * （如 runtime-v0.0.1 自编 node → runtime-v0.0.2 Termux node）。只换包，不重装内核。
      * @param bundleTag 当前选用的 Node 版本对应的运行时包标签
      */
-    fun needsBundleUpgrade(l: Layout, bundleTag: String): Boolean =
-        isInstalled(l) && !(runCatching { l.manifest.readText() }.getOrDefault(""))
-            .contains("\"bundle\": \"$bundleTag\"")
+    fun needsBundleUpgrade(l: Layout, bundleTag: String, nodeVersion: String): Boolean {
+        if (!isInstalled(l)) return false
+        val manifest = runCatching { l.manifest.readText() }.getOrDefault("")
+        if (!manifest.contains("\"bundle\": \"$bundleTag\"")) return true
+        // v117：同一个 Release 里有多个 Node 版本的包，标签相同时再看实际装着的 Node 版本
+        val installed = runCatching { localVersions(l).node }.getOrNull() ?: return false
+        return installed != nodeVersion
+    }
 
     /** 只更新 Node 运行时包（node/npm/native），内核与用户数据不动。失败时旧包完好（暂存换入）。 */
     fun upgradeBundle(l: Layout, sel: Selection, onProgress: (Double) -> Unit, onStage: (String) -> Unit): Result<Unit> =

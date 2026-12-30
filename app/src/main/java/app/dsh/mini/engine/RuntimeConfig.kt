@@ -54,7 +54,9 @@ object RuntimeConfig {
         fun nodeEntry(version: String): NodeEntry? = node.firstOrNull { it.version == version }
         fun dshEntry(version: String): DshEntry? = dsh.firstOrNull { it.version == version }
         /** 运行时包地址列表（按 Node 包所在的 Release 标签查找；解析配置时已按模板填好） */
-        fun bundleUrls(tag: String): List<String> = node.firstOrNull { it.bundleTag == tag }?.bundleUrls ?: emptyList()
+        /** 运行时包地址按「Release 标签 + Node 版本」一起找（v117）：同一个 Release 里可以放多个 Node 版本的包，只按标签会取错 */
+        fun bundleUrls(tag: String, nodeVersion: String): List<String> =
+            node.firstOrNull { it.bundleTag == tag && it.version == nodeVersion }?.bundleUrls ?: emptyList()
 
         /** v109 及以前用的单个锁文件地址：模板带 {version}，按所选 DSH 版本替换 */
         fun lockUrls(version: String): List<String> =

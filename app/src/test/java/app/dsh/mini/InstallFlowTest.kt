@@ -1,6 +1,7 @@
 package app.dsh.mini
 
 import android.content.Context
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -129,6 +130,20 @@ class InstallFlowTest {
             "[dry-run 退出码 0] 总包数 2",
         )
         assertEquals(2, lines.count { RuntimeInstaller.NPM_CHANGE_LINE.containsMatchIn(it) })
+    }
+
+    /** 运行时包地址（v117）：同一个 Release 里的两个 Node 包要按版本取，不能只按标签取第一个 */
+    @Test
+    fun bundleUrlsDistinguishNodeVersionsInOneRelease() {
+        val cfg = RuntimeConfig.parse(File("src/main/assets/runtime-default-config.json").readBytes(), 999)
+        val tags = cfg.node.map { it.bundleTag }.distinct()
+        assertEquals(1, tags.size)
+        val tag = tags.single()
+        val v24 = cfg.bundleUrls(tag, "24.24.0")
+        val v26 = cfg.bundleUrls(tag, "26.15.1")
+        assertTrue(v24.isNotEmpty() && v24.all { it.contains("node-24.24.0-") })
+        assertTrue(v26.isNotEmpty() && v26.all { it.contains("node-26.15.1-") })
+        assertTrue(cfg.bundleUrls(tag, "99.0.0").isEmpty())
     }
 
     @Test
