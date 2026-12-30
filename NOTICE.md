@@ -27,7 +27,7 @@ APK 内置的组件在安装时释放到应用自己的目录，其余组件在�
   - GNU gawk 5.4.2（GPL-3.0-or-later）：源码 https://ftp.gnu.org/gnu/gawk/ ，构建配方
     https://github.com/termux/termux-packages/tree/master/packages/gawk
   - 以上工具依赖的运行库（同样来自 Termux 源，二进制未改动）：
-    libandroid-selinux 14.0.0.11（Apache-2.0，AOSP 版 libselinux）、
+    libandroid-selinux 14.0.0.11（Public Domain，AOSP 版 libselinux，其源码目录自带的 LICENSE 写明「public domain software」）、
     OpenSSL 4.1.1（Apache-2.0）、libgmp 6.3.0（LGPL-3.0 / GPL-2.0 双许可，此处按 LGPL 使用）、
     libmpfr 4.2.2（LGPL-3.0-or-later）、PCRE2 10.50（BSD-3-Clause）。
 - **node-pty 原生文件**（v119 起内置，终端用）：APK 内置的 `pty.node` 由本仓库用 Android NDK 从
