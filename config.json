@@ -1,8 +1,8 @@
 {
-  "schema": 3,
-  "configVersion": 8,
-  "minAppVersion": 124,
-  "configRelease": "0.0.1-v121",
+  "schema": 4,
+  "configVersion": 9,
+  "minAppVersion": 125,
+  "configRelease": "0.0.1-v122",
   "sources": {
     "githubMirrors": [
       "https://gh-proxy.com/",
@@ -38,152 +38,36 @@
       "size": 40165436
     }
   ],
-  "dsh": [
-    {
-      "version": "0.2.0-rc.1",
-      "published": "2026-09-28",
-      "node": ""
-    },
-    {
-      "version": "0.2.0-rc.2",
-      "published": "2026-09-29",
-      "node": ""
-    },
-    {
-      "version": "0.2.1-alpha.1",
-      "published": "2026-10-03",
-      "node": ""
-    },
-    {
-      "version": "0.2.1-alpha.2",
-      "published": "2026-10-09",
-      "node": ""
-    },
-    {
-      "version": "0.2.1-alpha.3",
-      "published": "2026-10-14",
-      "node": ""
-    },
-    {
-      "version": "0.2.1-alpha.4",
-      "published": "2026-10-15",
-      "node": ""
-    },
-    {
-      "version": "0.2.1-alpha.5",
-      "published": "2026-10-16",
-      "node": ""
-    },
-    {
-      "version": "0.2.1-rc.1",
-      "published": "2026-10-17",
-      "node": ""
-    },
-    {
-      "version": "0.2.1-rc.2",
-      "published": "2026-10-17",
-      "node": ""
-    },
-    {
-      "version": "0.2.1-rc.3",
-      "published": "2026-10-23",
-      "node": ""
-    },
-    {
-      "version": "0.2.1-rc.4",
-      "published": "2026-10-26",
-      "node": ""
-    },
-    {
-      "version": "0.2.2-alpha.2",
-      "published": "2026-10-27",
-      "node": ">=24.9.0"
-    },
-    {
-      "version": "0.2.1-rc.5",
-      "published": "2026-10-29",
-      "node": ""
-    },
-    {
-      "version": "0.2.2-alpha.3",
-      "published": "2026-11-03",
-      "node": ">=24.9.0"
-    },
-    {
-      "version": "0.2.2-rc.1",
-      "published": "2026-11-04",
-      "node": ">=24.9.0"
-    },
-    {
-      "version": "0.2.2-rc.2",
-      "published": "2026-11-12",
-      "node": ">=24.9.0"
-    },
-    {
-      "version": "0.2.2-rc.3",
-      "published": "2026-11-13",
-      "node": ">=24.9.0"
-    },
-    {
-      "version": "0.2.2-rc.4",
-      "published": "2026-11-17",
-      "node": ">=24.9.0"
-    },
-    {
-      "version": "0.2.2-rc.5",
-      "published": "2026-11-18",
-      "node": ">=24.9.0"
-    },
-    {
-      "version": "0.2.3-alpha.1",
-      "published": "2026-11-22",
-      "node": ">=24.9.0"
-    },
-    {
-      "version": "0.2.3-alpha.2",
-      "published": "2026-11-22",
-      "node": "^24.22.3 || >=26.13.1"
-    },
-    {
-      "version": "0.2.3-alpha.3",
-      "published": "2026-11-28",
-      "node": "^24.22.3 || >=26.13.1"
-    },
-    {
-      "version": "0.2.3-alpha.4",
-      "published": "2026-12-05",
-      "node": "^24.22.3 || >=26.13.1"
-    },
-    {
-      "version": "0.3.0-alpha.1",
-      "published": "2026-12-11",
-      "node": "^24.22.3 || >=26.13.1"
-    },
-    {
-      "version": "0.3.0-rc.1",
-      "published": "2026-12-12",
-      "node": "^24.22.3 || >=26.13.1"
-    },
-    {
-      "version": "0.3.0-rc.2",
-      "published": "2026-12-14",
-      "node": "^24.22.3 || >=26.13.1"
-    },
-    {
-      "version": "0.3.0-rc.3",
-      "published": "2026-12-16",
-      "node": "^24.22.3 || >=26.13.1"
-    },
-    {
-      "version": "0.3.0-rc.4",
-      "published": "2026-12-17",
-      "node": "^24.22.3 || >=26.13.1"
-    },
-    {
-      "version": "0.3.0-rc.5",
-      "published": "2026-12-23",
-      "node": "^24.22.3 || >=26.13.1"
-    }
+  "dshVersions": [
+    "0.2.0-rc.1",
+    "0.2.0-rc.2",
+    "0.2.1-alpha.1",
+    "0.2.1-alpha.2",
+    "0.2.1-alpha.3",
+    "0.2.1-alpha.4",
+    "0.2.1-alpha.5",
+    "0.2.1-rc.1",
+    "0.2.1-rc.2",
+    "0.2.1-rc.3",
+    "0.2.1-rc.4",
+    "0.2.2-alpha.2",
+    "0.2.1-rc.5",
+    "0.2.2-alpha.3",
+    "0.2.2-rc.1",
+    "0.2.2-rc.2",
+    "0.2.2-rc.3",
+    "0.2.2-rc.4",
+    "0.2.2-rc.5",
+    "0.2.3-alpha.1",
+    "0.2.3-alpha.2",
+    "0.2.3-alpha.3",
+    "0.2.3-alpha.4",
+    "0.3.0-alpha.1",
+    "0.3.0-rc.1",
+    "0.3.0-rc.2",
+    "0.3.0-rc.3",
+    "0.3.0-rc.4",
+    "0.3.0-rc.5"
   ],
   "locks": {
     "tag": "0.0.1-v110",

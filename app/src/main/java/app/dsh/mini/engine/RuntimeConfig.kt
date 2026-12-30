@@ -26,7 +26,6 @@ object RuntimeConfig {
 
     /** sha256 / size：运行时包下载后必须核对（v110 起，配置里必填） */
     data class NodeEntry(val version: String, val bundleTag: String, val bundleUrls: List<String>, val sha256: String, val size: Long)
-    data class DshEntry(val version: String, val published: String, val node: String)
     /**
      * 下载源（v121 起）：仓库类文件只写一条 GitHub 直连地址模板，镜像只写前缀；
      * 实际地址 = 模板本身（直连，排第一）+ 每个镜像前缀拼在模板前面。
@@ -61,10 +60,11 @@ object RuntimeConfig {
         val defaultNode: String,
         val defaultDsh: String,
         val node: List<NodeEntry>,
-        val dsh: List<DshEntry>,
+        /** 可选的 DSH 内核版本号（v122 起配置里写成字符串数组 dshVersions；旧的 dsh 对象数组也认） */
+        val dsh: List<String>,
     ) {
         fun nodeEntry(version: String): NodeEntry? = node.firstOrNull { it.version == version }
-        fun dshEntry(version: String): DshEntry? = dsh.firstOrNull { it.version == version }
+        fun hasDsh(version: String): Boolean = version in dsh
         /** 运行时包地址列表（按 Node 包所在的 Release 标签查找；解析配置时已按模板填好） */
         /** 运行时包地址按「Release 标签 + Node 版本」一起找（v117）：同一个 Release 里可以放多个 Node 版本的包，只按标签会取错 */
         fun bundleUrls(tag: String, nodeVersion: String): List<String> =
@@ -91,8 +91,8 @@ object RuntimeConfig {
         fun labelOf(url: String): String = labelOf(url, sources.githubMirrors, sources.bundle)
     }
 
-    /** v121：sources 改为「镜像前缀 + 单条模板」，旧版 App 读到会回落到自带的那份配置 */
-    private const val SCHEMA = 3
+    /** v121：sources 改为「镜像前缀 + 单条模板」；v122：dsh 清单改为字符串数组。旧版 App 读到会回落到自带的那份配置 */
+    private const val SCHEMA = 4
 
     /** 版本号只允许「数字.数字.数字」加可选的预发布后缀（如 0.3.0-rc.4）；不允许 npm:、URL、空格等 */
     val VERSION_RE = Regex("[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z]+(\\.[0-9A-Za-z]+)*)?")
@@ -109,7 +109,7 @@ object RuntimeConfig {
     private const val PUBKEY_ASSET = "config-pubkey.pem"
 
     /** 这份配置所在的 Release（发新版若带了新配置，改成新的标签；APK 内置的默认配置也来自这个 Release） */
-    const val CONFIG_RELEASE = "0.0.1-v121"
+    const val CONFIG_RELEASE = "0.0.1-v122"
 
     private const val RELEASE_URL = "https://github.com/zhizhicat/DSH-Mini/releases/download"
     /** 直连 GitHub 的地址前缀；配置不可用时界面分组只认它 */
@@ -319,14 +319,14 @@ object RuntimeConfig {
                     sha256("node $version", e.getString("sha256")), size("node $version", e.getLong("size")))
             }
         }
-        val d = o.getJSONArray("dsh").let { a ->
-            List(a.length()) { i ->
-                val e = a.getJSONObject(i)
-                val version = e.getString("version")
-                check(VERSION_RE.matches(version)) { "bad dsh version $version" }
-                DshEntry(version, e.optString("published"), e.optString("node"))
-            }
+        // v122 起：dshVersions = 版本号字符串数组。旧的 dsh（对象数组，带 published/node 备注字段）仍接受，两项都有以新的为准
+        fun dshVersions(a: org.json.JSONArray): List<String> = List(a.length()) { i ->
+            val v = (a.opt(i) as? org.json.JSONObject)?.optString("version") ?: a.getString(i)
+            check(VERSION_RE.matches(v)) { "bad dsh version $v" }
+            v
         }
+        val d = o.optJSONArray("dshVersions")?.let { dshVersions(it) }
+            ?: o.optJSONArray("dsh")?.let { dshVersions(it) } ?: emptyList()
         check(n.isNotEmpty() && d.isNotEmpty()) { "config has no versions" }
         // 打包的锁文件（v110 起）。模板地址与哈希必须成对出现
         val locksTpl = src.optString("locks").takeIf { it.isNotEmpty() }

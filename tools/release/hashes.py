@@ -27,7 +27,7 @@ SHA_RE = re.compile(r"[0-9a-f]{64}")
 BUNDLE_RE = re.compile(r"runtime-bundle-node-([0-9.]+)-aarch64\.tar\.gz")
 RELEASE_URL = "https://github.com/zhizhicat/DSH-Mini/releases/download"
 MIRROR_RE = re.compile(r"https://[A-Za-z0-9.-]+/")
-SCHEMA = 3
+SCHEMA = 4
 
 
 def sha256(p: pathlib.Path) -> str:
@@ -99,15 +99,22 @@ def main() -> int:
         if not SHA_RE.fullmatch(str(e.get("sha256", ""))) or not isinstance(e.get("size"), int) or e["size"] <= 0:
             problems.append(f"node {e['version']} 缺少合规的 sha256/size")
     lock_names = {p.name for p in (ROOT / "locks").glob("*.json")}
-    for e in cfg["dsh"]:
-        if not VERSION_RE.fullmatch(e["version"]):
-            problems.append(f"dsh 版本号不合规：{e['version']}")
-        if f"dsh-{e['version']}.package-lock.json" not in lock_names:
-            problems.append(f"dsh {e['version']} 在 locks/ 下没有锁文件")
+    # v122 起 dsh 清单是字符串数组 dshVersions；旧的 dsh 对象数组只是兼容，发布用的配置不应再带它
+    dsh = cfg.get("dshVersions")
+    if dsh is None:
+        problems.append("缺少 dshVersions（DSH 内核版本清单，字符串数组）")
+        dsh = [e.get("version", "") for e in cfg.get("dsh", [])]
+    for v in dsh:
+        if not isinstance(v, str) or not VERSION_RE.fullmatch(v):
+            problems.append(f"dsh 版本号不合规：{v!r}")
+        elif f"dsh-{v}.package-lock.json" not in lock_names:
+            problems.append(f"dsh {v} 在 locks/ 下没有锁文件")
+    if "dsh" in cfg:
+        problems.append("dsh 对象数组已废弃（v122 起用 dshVersions），请删除")
     for k in ("node", "dsh"):
         if not VERSION_RE.fullmatch(cfg["default"][k]):
             problems.append(f"default.{k} 版本号不合规：{cfg['default'][k]}")
-    if cfg["default"]["node"] not in {e["version"] for e in cfg["node"]} or cfg["default"]["dsh"] not in {e["version"] for e in cfg["dsh"]}:
+    if cfg["default"]["node"] not in {e["version"] for e in cfg["node"]} or cfg["default"]["dsh"] not in set(dsh):
         problems.append("default 里的版本不在清单中")
     if not TAG_RE.fullmatch(cfg["configRelease"]):
         problems.append("configRelease 不合规")

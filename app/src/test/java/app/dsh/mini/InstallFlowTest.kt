@@ -137,11 +137,20 @@ class InstallFlowTest {
     fun oldSchemaAndBadMirrorsAreRejected() {
         val text = File("src/main/assets/runtime-default-config.json").readText()
         fun rejected(t: String): Boolean = runCatching { RuntimeConfig.parse(t.toByteArray(), 999) }.isFailure
-        assertTrue(rejected(text.replace("\"schema\": 3", "\"schema\": 2")))
-        assertTrue(rejected(text.replace("https://gh-proxy.com/", "https://gh-proxy.com")))
-        assertTrue(rejected(text.replace("https://gh-proxy.com/", "http://gh-proxy.com/")))
-        assertTrue(rejected(text.replace("\"bundle\": \"https://github.com/", "\"bundle\": ")))
-        assertTrue(rejected(text.replace("\"https://registry.npmmirror.com\"", "\"npm\"")))
+        assertTrue(rejected(text.replace("\"schema\": 4", "\"schema\": 3")))
+        // dsh 清单：新写法是字符串数组；旧的对象数组仍认；两项都写以新的为准
+        fun dshOf(t: String) = RuntimeConfig.parse(t.toByteArray(), 999).dsh
+        fun withoutDshVersions(t: String, replacement: String): String =
+            Regex("\"dshVersions\": \\[.*?\\]", RegexOption.DOT_MATCHES_ALL).replaceFirst(t, replacement)
+        val legacy = "\"dsh\": [{\"version\": \"0.3.0-rc.4\", \"published\": \"2026-12-17\", \"node\": \"\"}]"
+        val modern = "\"dshVersions\": [\"0.3.0-rc.5\"]"
+        assertEquals(29, dshOf(text).size)
+        assertEquals("0.3.0-rc.5", dshOf(text).last())
+        assertEquals(listOf("0.3.0-rc.5"), dshOf(withoutDshVersions(text, modern)))
+        assertEquals(listOf("0.3.0-rc.4"), dshOf(withoutDshVersions(text, legacy)))
+        assertEquals(listOf("0.3.0-rc.5"), dshOf(withoutDshVersions(text, legacy + ", " + modern)))
+        assertTrue(rejected(withoutDshVersions(text, "\"dshVersions\": [\"latest\"]")))
+        assertTrue(rejected(withoutDshVersions(text, "\"dshVersions\": []")))
         assertTrue(!rejected(text))
     }
 

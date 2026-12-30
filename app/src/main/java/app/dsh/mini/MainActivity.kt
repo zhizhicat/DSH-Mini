@@ -320,9 +320,8 @@ class MainActivity : ComponentActivity() {
         pickedNode?.let { cfg.nodeEntry(it) }
             ?: cfg.nodeEntry(cfg.defaultNode) ?: cfg.node.firstOrNull()
 
-    private fun chosenDsh(cfg: RuntimeConfig.Config): RuntimeConfig.DshEntry? =
-        pickedDsh?.let { cfg.dshEntry(it) }
-            ?: cfg.dshEntry(cfg.defaultDsh) ?: cfg.dsh.firstOrNull()
+    private fun chosenDsh(cfg: RuntimeConfig.Config): String? =
+        pickedDsh?.takeIf { cfg.hasDsh(it) } ?: cfg.defaultDsh.takeIf { cfg.hasDsh(it) } ?: cfg.dsh.firstOrNull()
 
     /** 保存所选版本：先写内存态让页面立刻刷新，再落盘 */
     private fun pickNode(version: String) {
@@ -356,7 +355,7 @@ class MainActivity : ComponentActivity() {
         return RuntimeInstaller.Selection(
             bundleTag = n.bundleTag,
             nodeVersion = n.version,
-            dshSpec = "@deepseek-ai/dsh@${d.version}",
+            dshSpec = "@deepseek-ai/dsh@$d",
             bundleSources = cfg.bundleUrls(n.bundleTag, n.version),
             npmRegistry = cfg.sources.npmRegistry.first(),
             npmRegistries = cfg.sources.npmRegistry,
@@ -366,7 +365,7 @@ class MainActivity : ComponentActivity() {
             // 运行时包的长度与哈希来自已签名的版本清单，下载后核对
             bundleSha256 = n.sha256,
             bundleSize = n.size,
-            dshVersion = d.version,
+            dshVersion = d,
             locks = cfg.locks,
         )
     }
@@ -1533,7 +1532,7 @@ class MainActivity : ComponentActivity() {
                         onPickVersion = { pickNode(it) },
                         onDownload = if (engineBlocked != null) null else ({ downloadFromSettings("node") }))
                     settingsRoot.addView(space(12f))
-                    downloadCard(pal, "DSH 内核", dSel.version, cfg.dsh.map { it.version }, npmUrls, "npm_source", installedDsh, engineBlocked,
+                    downloadCard(pal, "DSH 内核", dSel, cfg.dsh, npmUrls, "npm_source", installedDsh, engineBlocked,
                         onPickVersion = { v ->
                             // 降级防护：选了比已安装更旧的版本，先确认并卸载运行时，卸载后回首页重装
                             if (installedDsh != null && RuntimeInstaller.compareVersions(installedDsh, v) > 0) {
@@ -1542,9 +1541,9 @@ class MainActivity : ComponentActivity() {
                             } else pickDsh(v)
                         },
                         onDownload = if (engineBlocked != null) null else ({
-                            if (installedDsh != null && RuntimeInstaller.compareVersions(installedDsh, dSel.version) > 0) {
+                            if (installedDsh != null && RuntimeInstaller.compareVersions(installedDsh, dSel) > 0) {
                                 // 点下载时选的仍是比已装更旧的版本：走降级防护
-                                pendingDowngrade = dSel.version
+                                pendingDowngrade = dSel
                                 showDowngradeDialog = true
                             } else downloadFromSettings("dsh")
                         }))
@@ -1796,8 +1795,8 @@ class MainActivity : ComponentActivity() {
         if (which != null) {
             val cfg = appConfig
             if (cfg == null) { versionPicker = null; return }
-            val versions = if (which == "Node.js") cfg.node.map { it.version } else cfg.dsh.map { it.version }
-            val current = if (which == "Node.js") (chosenNode(cfg) ?: cfg.node.first()).version else (chosenDsh(cfg) ?: cfg.dsh.first()).version
+            val versions = if (which == "Node.js") cfg.node.map { it.version } else cfg.dsh
+            val current = if (which == "Node.js") (chosenNode(cfg) ?: cfg.node.first()).version else (chosenDsh(cfg) ?: cfg.dsh.first())
             val d = dlg("picker", pal, which, null, positive = "关闭" to { versionPicker = null }, listMaxDp = 360f)
             val list = d.findViewById<LinearLayout>(R.id.dialog_list) ?: return
             // 每次刷新都重建列表（先清空），否则会在同一个列表里不断追加
