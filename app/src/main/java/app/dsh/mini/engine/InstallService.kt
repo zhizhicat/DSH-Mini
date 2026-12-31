@@ -47,10 +47,19 @@ object InstallBus {
         currentSince = now
     }
 
-    /** 到目前为止各阶段的耗时（正在进行的阶段算到此刻） */
+    /**
+     * 到目前为止各阶段的耗时（正在进行的阶段算到此刻）。
+     * v124 修：安装结束后最后一个阶段定格在结束时刻，不再随时间往上跳
+     */
     fun stageMarks(now: Long = System.currentTimeMillis()): List<StageMark> = synchronized(marks) {
         currentMark?.let { it.ms = now - currentSince }
         marks.toList()
+    }
+
+    /** 安装结束：把最后一个阶段的耗时定住（否则诊断页会一直往上跳秒） */
+    fun finishStages(now: Long = System.currentTimeMillis()) = synchronized(marks) {
+        currentMark?.let { it.ms = now - currentSince }
+        currentMark = null
     }
 
     fun resetStages() = synchronized(marks) { marks.clear(); currentMark = null }
@@ -86,6 +95,8 @@ class InstallService : Service() {
         const val KIND_UPGRADE = "upgrade"
         const val KIND_NODE = "node"
         const val KIND_DSH = "dsh"
+        /** v124：补装 DSH 补丁（文档预览引擎） */
+        const val KIND_PATCH = "patch"
 
         /** 本次安装参数（Selection 不是可序列化对象，经内存传递；服务与界面同进程） */
         @Volatile
@@ -141,10 +152,13 @@ class InstallService : Service() {
                 KIND_INSTALL -> RuntimeInstaller.install(this, l, sel, ::onProgress, ::onStage)
                 KIND_UPGRADE -> RuntimeInstaller.upgradeBundle(l, sel, ::onProgress, ::onStage)
                 KIND_NODE -> RuntimeInstaller.downloadNodeBundle(l, sel, ::onProgress, ::onStage)
+                KIND_PATCH -> RuntimeInstaller.installPatch(l, sel, ::onProgress, ::onStage)
                 else -> RuntimeInstaller.installKernelOnly(l, sel, ::onProgress, ::onStage)
             }
             wakeLock?.let { if (it.isHeld) it.release() }
             wakeLock = null
+            // 先定格最后一个阶段的耗时，再通知界面
+            InstallBus.finishStages()
             main.post {
                 worker = null
                 InstallBus.finish(kind, r, sel)

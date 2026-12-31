@@ -47,6 +47,7 @@ import app.dsh.mini.engine.InstallBus
 import app.dsh.mini.engine.InstallService
 import app.dsh.mini.engine.RuntimeConfig
 import app.dsh.mini.engine.RuntimeInstaller
+import app.dsh.mini.engine.RuntimePatch
 import app.dsh.mini.ui.FlowLayout
 import app.dsh.mini.ui.IconView
 import app.dsh.mini.ui.StatusRingView
@@ -430,6 +431,19 @@ class MainActivity : ComponentActivity() {
                     val r = ev.result
                     if (r.isFailure) lastError = r.exceptionOrNull()?.message ?: "运行时升级失败"
                 }
+                // v124：补丁补装只动可选组件，成功失败都回到就绪态，结果文字显示在补丁页
+                InstallService.KIND_PATCH -> {
+                    uiState = UiState.IdleReady
+                    verTick++
+                    val r = ev.result
+                    dlStatus = if (r.isSuccess) "${RuntimePatch.TITLE}已安装；文档预览仍不可用时，停止引擎后再启动一次"
+                    else {
+                        val msg = r.exceptionOrNull()?.message ?: "未知错误"
+                        lastError = msg
+                        showErrDialog = true
+                        "补丁安装失败：$msg（内核未动）"
+                    }
+                }
                 else -> {
                     uiState = UiState.IdleReady
                     verTick++
@@ -457,7 +471,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun downloadFromSettings(which: String) {
         jumpToHome++
-        beginInstall(if (which == "node") InstallService.KIND_NODE else InstallService.KIND_DSH)
+        beginInstall(if (which == "node") InstallService.KIND_NODE else if (which == "patch") InstallService.KIND_PATCH else InstallService.KIND_DSH)
     }
 
     private fun startEngine() {
@@ -1494,6 +1508,7 @@ class MainActivity : ComponentActivity() {
             }
             "运行时" -> group {
                 row("下载源与版本", arrow = true) { openSection("下载源与版本", "运行时") }
+                row("DSH 补丁", arrow = true) { openSection("DSH 补丁", "运行时") }
                 info("Node 运行时", nodeVer)
                 info("Bash 运行时", bashVer)
                 info("DSH 内核", dshVer)
@@ -1553,6 +1568,51 @@ class MainActivity : ComponentActivity() {
                         settingsRoot.addView(space(6f))
                         settingsRoot.addView(text(it, 12f, pal.sub), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
                     }
+                }
+            }
+            // v124：补丁页——可选组件一行一项，文字在左（名称+状态）、下载或 ✓ 在右
+            "DSH 补丁" -> {
+                settingsRoot.addView(text("可选组件不随内核一起安装，需要时在这里单独下载。", 12f, pal.sub), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                settingsRoot.addView(space(12f))
+                val engineBlocked = when (uiState) {
+                    UiState.Starting, UiState.Running -> "引擎运行中，停止后可下载"
+                    UiState.Installing -> "下载进行中"
+                    else -> null
+                }
+                group {
+                    val st = rtVersions?.patch
+                    val installed = st?.installedVersion
+                    val sub = when {
+                        !rtReady -> "未安装内核"
+                        rtVersions == null -> "读取中…"
+                        st == null -> "读取失败"
+                        st.upToDate -> "已安装 $installed"
+                        st.applicable.not() -> "当前内核版本没有文档预览组件，无法补装"
+                        installed != null -> "已安装 $installed，与当前内核不匹配 · ${RuntimePatch.SIZE_NOTE}"
+                        else -> "未安装 · ${RuntimePatch.SIZE_NOTE}"
+                    }
+                    val r = row(RuntimePatch.TITLE)
+                    r.removeAllViews()
+                    val col = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+                    col.addView(text(RuntimePatch.TITLE, 14f, pal.fg))
+                    col.addView(text(sub, 12f, pal.sub), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(4f) })
+                    r.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                    val right = when {
+                        !rtReady || st?.applicable == false -> text("—", 12f, pal.sub)
+                        st != null && st.upToDate -> text("✓ 已安装", 13f, pal.fg)
+                        engineBlocked != null -> text(engineBlocked, 12f, pal.sub)
+                        // 状态还没读出来时不给按钮，避免在不知道有没有补丁的情况下误下
+                        rtVersions == null || st == null -> text("读取中…", 12f, pal.sub)
+                        else -> text(if (installed != null) "重新下载" else "下载", 13f, pal.fg).apply {
+                            isClickable = true
+                            setPadding(dp(8f), dp(4f), dp(0f), dp(4f))
+                            setOnClickListener { downloadFromSettings("patch") }
+                        }
+                    }
+                    r.addView(right)
+                }
+                dlStatus?.let {
+                    settingsRoot.addView(text(it, 12f, pal.sub), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
                 }
             }
             "诊断" -> group {

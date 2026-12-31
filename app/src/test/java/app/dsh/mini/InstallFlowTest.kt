@@ -177,6 +177,18 @@ class InstallFlowTest {
         )
     }
 
+    /** v124 修：安装结束后最后一个阶段定格，诊断页不再一直往上跳秒 */
+    @Test
+    fun stageMarksFreezeAfterFinish() {
+        InstallBus.resetStages()
+        InstallBus.markStage("清理 npm 缓存", now = 1000)
+        InstallBus.finishStages(now = 3000)
+        assertEquals(listOf("清理 npm 缓存" to 2000L), InstallBus.stageMarks(now = 3000).map { it.name to it.ms })
+        // 过了很久再读，耗时不变
+        assertEquals(listOf("清理 npm 缓存" to 2000L), InstallBus.stageMarks(now = 600_000).map { it.name to it.ms })
+        InstallBus.resetStages()
+    }
+
     /** 预解析总包数（v116-beta3）：换版本的 change 行也要数，总结行不能数 */
     @Test
     fun npmChangeLinesCountTowardTotal() {
@@ -212,6 +224,8 @@ class InstallFlowTest {
         dir.listFiles()?.forEach { it.delete() }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         try {
+            // 别的测试类若先启动过界面，已经装了一个崩溃记录器；不摘掉会连环写两份
+            Thread.setDefaultUncaughtExceptionHandler(null)
             CrashLog.install(RuntimeEnvironment.getApplication())
             Thread.getDefaultUncaughtExceptionHandler()!!.uncaughtException(Thread.currentThread(), IllegalStateException("boom"))
         } finally {

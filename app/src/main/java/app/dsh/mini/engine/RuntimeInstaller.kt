@@ -651,9 +651,90 @@ object RuntimeInstaller {
         val lockEntry = prepareLocks(l, sel, repo, onStage)
         onProgress(0.05)
         val npm = SourceOrder(sel.npmRegistries, sel.pinnedNpmHosts, racer)
-        installKernelWithFallback(l, l.dshDir, sel, npm, lockEntry, onStage) { f -> onProgress(0.05 + f * 0.95) }
+        installKernelWithFallback(l, l.dshDir, sel, npm, lockEntry, onStage = onStage) { f -> onProgress(0.05 + f * 0.95) }
         onProgress(1.0)
         writeManifest(l, sel.dshSpec, sel.bundleTag)
+    }
+
+    /**
+     * 补装 DSH 补丁（v124，目前只有文档预览引擎的 WebAssembly 版本）：前提是内核已装。
+     * 按内核里引擎主包的版本选同系列的 WebAssembly 引擎包，直接用 npm install 装进内核目录
+     * （手机上的 npm 不会跳过它：它没有系统类型限制）。npm 源失败就换一个重试。
+     * 装完检查引擎包确实在，不在按失败处理。
+     */
+    fun installPatch(
+        l: Layout, sel: Selection,
+        onProgress: (Double) -> Unit, onStage: (String) -> Unit,
+    ): Result<Unit> = runCatching {
+        check(l.nodeBin.isFile && l.npmCli.isFile) { "Node 运行时未安装，无法安装补丁" }
+        check(l.kernelBin.isFile) { "DSH 内核未安装，请先安装内核" }
+        val hostPkg = File(l.dshDir, "node_modules/${RuntimePatch.HOST_PACKAGE}/package.json")
+        check(hostPkg.isFile) { "DSH ${sel.dshVersion} 没有${RuntimePatch.TITLE}可补装" }
+        val spec = RuntimePatch.installSpec(JSONObject(hostPkg.readText()).getString("version"))
+            ?: error("引擎主包的版本号无法识别：${hostPkg.readText().take(200)}")
+        val logFile = File(l.tmpDir, "npm-install.log")
+        val errFile = File(l.tmpDir, "npm-install.err")
+        logFile.delete()
+        errFile.delete()
+        val npm = SourceOrder(sel.npmRegistries, sel.pinnedNpmHosts, racer)
+        onProgress(0.1)
+        try {
+            var lastErr: Exception? = null
+            while (true) {
+                val reg = npm.next() ?: throw (lastErr ?: IllegalStateException("npm 的全部下载源都不可用"))
+                try {
+                    npmPhase = "install"
+                    npmTotal = 1
+                    npmFetched = 0
+                    npmAdded = 0
+                    onStage("下载${RuntimePatch.TITLE}（${RuntimeConfig.labelOf(reg, sel.githubMirrors)}）")
+                    val proc = ProcessBuilder(npmBaseArgs(l, reg) + listOf(
+                        "install", "--prefix", l.dshDir.absolutePath, "--loglevel", "http", spec,
+                    )).apply { applyNpmEnv(this, l) }.start()
+                    val errT = Thread {
+                        runCatching {
+                            BufferedReader(proc.errorStream.reader()).use { r ->
+                                BufferedWriter(FileWriter(errFile, true)).use { w ->
+                                    r.forEachLine { line ->
+                                        w.write(line)
+                                        w.newLine()
+                                        w.flush()
+                                        // 引擎只有一个压缩包：下完即进入解包
+                                        if (npmFetched == 0 && line.contains(".tgz") && line.contains(" 200 ")) {
+                                            npmFetched = 1
+                                            onStage("解包${RuntimePatch.TITLE}")
+                                            onProgress(0.7)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    errT.start()
+                    BufferedWriter(FileWriter(logFile, true)).use { log ->
+                        log.write("[补丁] $spec")
+                        log.newLine()
+                        proc.inputStream.bufferedReader().forEachLine { log.write(it); log.newLine() }
+                    }
+                    val code = proc.waitFor()
+                    errT.join()
+                    check(code == 0) { npmFailureMessage(l, code) }
+                    onStage("核对补丁")
+                    check(RuntimePatch.state(l).installedVersion != null) { "引擎没有装上（npm 正常结束，但内核目录里没有引擎包）" }
+                    // 同内核安装：装成功即清 npm 缓存
+                    onStage("清理 npm 缓存")
+                    runCatching { l.npmCacheDir.deleteRecursively() }
+                    onProgress(1.0)
+                    return@runCatching
+                } catch (e: Exception) {
+                    lastErr = e
+                    npm.fail()
+                    onStage("npm 源失败（${RuntimeConfig.labelOf(reg, sel.githubMirrors)}），换源重试")
+                }
+            }
+        } finally {
+            npmPhase = "idle"
+        }
     }
 
     /** npm 公共环境：PATH/库路径/缓存/CA（证书见 writeSystemCaBundle） */
@@ -958,7 +1039,7 @@ object RuntimeInstaller {
                 "DSH $selected 比已安装的 $installedDsh 旧，降级需要先卸载运行时"
             }
 
-            installKernelWithFallback(l, l.dshDir, sel, npm, lockEntry, onStage) { f -> onProgress(0.60 + f * 0.40) }
+            installKernelWithFallback(l, l.dshDir, sel, npm, lockEntry, onStage = onStage) { f -> onProgress(0.60 + f * 0.40) }
             onProgress(1.0)
 
             writeManifest(l, sel.dshSpec, sel.bundleTag)
@@ -1200,8 +1281,11 @@ object RuntimeInstaller {
         }
     }
 
-    /** 运行时各组件的实际版本（从手机上的二进制/文件现读，不依赖安装时写死的常量） */
-    data class LocalVersions(val node: String?, val bash: String?, val dsh: String?)
+    /**
+     * 运行时各组件的实际版本（从手机上的二进制/文件现读，不依赖安装时写死的常量）。
+     * [patch]（v124）：文档预览引擎补丁的状态，没装内核时为 null。
+     */
+    data class LocalVersions(val node: String?, val bash: String?, val dsh: String?, val patch: RuntimePatch.State? = null)
 
     /**
      * 现读本地实际版本，供设置页展示与 manifest 记录。任何一项读不到返回 null（调用方决定占位文案）。
@@ -1217,7 +1301,7 @@ object RuntimeInstaller {
         val dsh = runCatching {
             Regex("\"version\"\\s*:\\s*\"([^\"]+)\"").find(pkg.readText())?.groupValues?.get(1)
         }.getOrNull()
-        return LocalVersions(node, bash, dsh)
+        return LocalVersions(node, bash, dsh, if (dsh != null) RuntimePatch.state(l) else null)
     }
 
     private fun runBinary(l: Layout, vararg argv: String, timeoutSec: Long = 10): String? = runCatching {
