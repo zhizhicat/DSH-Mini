@@ -1304,6 +1304,52 @@ object RuntimeInstaller {
         return LocalVersions(node, bash, dsh, if (dsh != null) RuntimePatch.state(l) else null)
     }
 
+    /** 存储占用明细的一项（v125）：名称与字节数 */
+    data class StorageItem(val label: String, val bytes: Long)
+
+    /**
+     * 存储占用明细（v125，诊断页用）：按用途分几块量手机上各目录的实际字节数。
+     * 硬链接只算一次（命令行工具的 100 多个命令名指向同一个文件，不能重复算）。
+     * [filesTotal] 是应用数据目录的总大小，各项之和与它的差值就是没归类的零碎文件。
+     */
+    data class StorageUsage(val items: List<StorageItem>, val filesTotal: Long) {
+        companion object {
+            fun mb(bytes: Long): String = String.format(java.util.Locale.US, "%.1f MB", bytes / 1048576.0)
+        }
+    }
+
+    /** 目录实际占用：普通文件按字节数累加，同一份文件（硬链接）只算一次；目录不存在算 0 */
+    private fun dirSize(dir: File): Long {
+        if (!dir.exists()) return 0
+        var total = 0L
+        val seen = HashSet<String>()
+        java.nio.file.Files.walk(dir.toPath()).use { paths ->
+            for (p in paths) {
+                val attrs = runCatching { java.nio.file.Files.readAttributes(p, java.nio.file.attribute.BasicFileAttributes::class.java) }.getOrNull() ?: continue
+                if (!attrs.isRegularFile) continue
+                // fileKey 在 Linux/Android 上带设备号和 inode 号，同一份文件的硬链接 key 相同
+                val key = attrs.fileKey()?.toString()
+                if (key != null && !seen.add(key)) continue
+                total += attrs.size()
+            }
+        }
+        return total
+    }
+
+    fun storageUsage(l: Layout): StorageUsage {
+        val cache = File(l.filesDir, "cache")
+        val items = listOf(
+            StorageItem("DSH 内核", dirSize(l.dshDir)),
+            StorageItem("Node 运行时", dirSize(l.nodeDir)),
+            StorageItem("Bash、命令行工具与兼容层", dirSize(l.bashDir) + dirSize(l.nativeDir) + dirSize(l.compatDir)),
+            StorageItem("会话数据（登录、聊天记录、附件）", dirSize(l.dshHome)),
+            StorageItem("工作区", dirSize(l.workspaceDir)),
+            StorageItem("临时文件", dirSize(l.tmpDir)),
+            StorageItem("下载缓存（npm、锁文件包）", dirSize(cache)),
+        )
+        return StorageUsage(items, dirSize(l.filesDir))
+    }
+
     private fun runBinary(l: Layout, vararg argv: String, timeoutSec: Long = 10): String? = runCatching {
         val proc = ProcessBuilder(*argv).apply {
             environment()["LD_LIBRARY_PATH"] = ldLibraryPath(l)

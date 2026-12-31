@@ -806,6 +806,11 @@ class MainActivity : ComponentActivity() {
     private var lastJump = 0
     private var rtVersions by render<RuntimeInstaller.LocalVersions?>(null)
 
+    // ---- 存储占用（v125）----
+    private var storageUsage by render<RuntimeInstaller.StorageUsage?>(null)
+    private var storageTick by render(0)
+    private var storageKey = ""
+
     // ---- 网页层 ----
     private var webView: WebView? = null
     private var webUrl: String? = null
@@ -1397,6 +1402,17 @@ class MainActivity : ComponentActivity() {
                 else RuntimeInstaller.LocalVersions(null, null, null)
             }
         }
+        // v125：进诊断页（或装完、手动刷新）时量一次存储占用；文件多，放后台线程量
+        if (section == "诊断") {
+            val key = "$rtReady|$verTick|$storageTick"
+            if (key != storageKey) {
+                storageKey = key
+                storageUsage = null
+                lifecycleScope.launch(Dispatchers.IO) {
+                    storageUsage = runCatching { RuntimeInstaller.storageUsage(layout) }.getOrNull()
+                }
+            }
+        }
         fun shown(v: String?, fail: String) = v ?: if (rtVersions == null) "读取中…" else fail
         val nodeVer = shown(rtVersions?.node, if (rtReady) "读取失败" else "未安装")
         val bashVer = shown(rtVersions?.bash, if (rtReady) "读取失败" else "未安装")
@@ -1626,6 +1642,13 @@ class MainActivity : ComponentActivity() {
                 }
                 row("引擎日志") { openLog("引擎日志", listOf(File(layout.tmpDir, "engine.log"))) }
                 row("崩溃记录") { openLog("崩溃记录", CrashLog.all(this@MainActivity)) }
+                // v125：存储占用明细——进诊断页或装完后量一次，点标题行可手动刷新
+                row("存储占用", storageUsage?.let { "合计 ${RuntimeInstaller.StorageUsage.mb(it.filesTotal)}" } ?: "读取中…") { storageTick++ }
+                storageUsage?.let { u ->
+                    for (item in u.items) info(item.label, RuntimeInstaller.StorageUsage.mb(item.bytes))
+                    val rest = u.filesTotal - u.items.sumOf { it.bytes }
+                    if (rest > 0) info("其他文件", RuntimeInstaller.StorageUsage.mb(rest))
+                }
                 row("清除账号凭据", "退出 DeepSeek 登录") { showClearCredDialog = true }
             }
             "关于" -> group {
