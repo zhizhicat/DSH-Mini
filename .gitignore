@@ -30,3 +30,7 @@ __pycache__/
 PROJECT-RULES.md
 audit/
 docs/登录SIGSEGV排查台账.md
+
+# 工程台账与混淆映射（三本账迁入的私有教训账，不进公开仓）
+docs/工程台账.md
+docs/mappings/

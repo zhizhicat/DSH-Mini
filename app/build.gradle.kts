@@ -16,8 +16,8 @@ android {
         // exec() 应用数据目录内的二进制（node/bash 必须可执行）；侧载分发不受
         // Play targetSdk 政策约束，Termux 同款路线
         targetSdk = 28
-        versionCode = 128
-        versionName = "0.0.1-v125"
+        versionCode = 129
+        versionName = "0.0.1-v126"
     }
 
     // 签名信息不进仓库：从仓库同级的 DSH-Mini-signing/signing.properties 读取（见 PROJECT-RULES.md 第 3 节）
