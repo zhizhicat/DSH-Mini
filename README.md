@@ -6,12 +6,12 @@ DSH-Mini 是一个安卓壳应用，让 DSH（`@deepseek-ai/dsh`）能在手机�
 
 ## 当前状态
 
-**测试阶段。** 当前版本 `0.0.1-v123`。
+**测试阶段。** 当前版本 `0.0.1-v127`。
 
 - 能做什么：安装运行时、启动 DSH、登录、对话、上传附件、在终端里执行命令、读写手机上的文件。
 - 已知限制：DSH 的沙箱在安卓上不存在，命令直接在应用的工作区里执行，没有额外的隔离。
 - 测试方式：从 [Releases](https://github.com/zhizhicat/DSH-Mini/releases) 下载 APK 安装。
-- 安装包有两种：文件名带 `-debug` 的是调试包（约 11.7 MB），另一个是正式包（约 10.5 MB）。两者签名不同，**不能互相覆盖安装**，一台手机选定一种就一直用它。
+- 安装包有两种：文件名带 `-debug` 的是调试包（约 11.8 MB），另一个是正式包（约 10.5 MB）。两者签名不同，**不能互相覆盖安装**，一台手机选定一种就一直用它。
 - 证书说明：v109 起换了新的签名，从 v108 或更早的版本升级需要先卸载旧版。卸载会清掉应用数据，需要先备份工作区文件。
 
 ## 内置的命令行工具
@@ -134,7 +134,7 @@ APK 通过固定地址读取 GitHub Release 里的 `config.json`，每份配置�
 
 ```bash
 # 签名信息放在仓库同级的 DSH-Mini-signing/signing.properties
-# 需要 JDK 17 与 Gradle 8.13（仓库不含 gradlew）
+# 需要 JDK 17 与 Gradle 9.9.4（仓库不含 gradlew；8.13 仍可构建，作为回退通道）
 gradle testDebugUnitTest   # 自检
 gradle assembleDebug       # 调试包
 gradle assembleRelease     # 正式包
